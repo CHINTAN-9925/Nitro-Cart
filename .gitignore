@@ -1,0 +1,13 @@
+node_modules/
+dist/
+.turbo/
+*.log
+.env
+.env.local
+.DS_Store
+
+# Claude
+.claude/
+.claude.json
+CLAUDE.md
+CLAUDE.local.md
