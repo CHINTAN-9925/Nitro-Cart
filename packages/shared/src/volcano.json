@@ -1,0 +1,87 @@
+{
+  "name": "Volcano Caldera",
+  "description": "A wide caldera ringed by hardy pines and obsidian spires. The lava pool at the center — and its ember pits — punish anyone who lingers.",
+  "size": [88, 88],
+  "theme": {
+    "sky": "#241214",
+    "ground": "#48302c",
+    "grid": "#6a4440",
+    "wall": "#4a2f28",
+    "obstacle": "#5a3a30",
+    "ramp": "#7a5a3a",
+    "accent": "#ff9944"
+  },
+  "spawnPoints": [
+    { "x": -34, "z": -20, "angle": 240 },
+    { "x": 34, "z": 20, "angle": 60 },
+    { "x": 32, "z": -32, "angle": 135 },
+    { "x": -32, "z": 32, "angle": 315 },
+    { "x": 0, "z": -34, "angle": 180 },
+    { "x": 0, "z": 34, "angle": 0 },
+    { "x": -34, "z": 0, "angle": 270 },
+    { "x": 34, "z": 0, "angle": 90 }
+  ],
+  "walls": [
+    { "type": "box", "position": [0, 2, -44], "size": [88, 4, 1] },
+    { "type": "box", "position": [0, 2, 44], "size": [88, 4, 1] },
+    { "type": "box", "position": [-44, 2, 0], "size": [1, 4, 88] },
+    { "type": "box", "position": [44, 2, 0], "size": [1, 4, 88] }
+  ],
+  "obstacles": [
+    { "type": "box", "position": [-19, 1.5, -10], "size": [4, 3, 4] },
+    { "type": "box", "position": [19, 1.5, 10], "size": [4, 3, 4] },
+    { "type": "box", "position": [16, 1.5, -19], "size": [4, 3, 4] },
+    { "type": "box", "position": [-16, 1.5, 19], "size": [4, 3, 4] },
+    { "type": "box", "position": [30, 3, -14], "size": [4, 6, 4] },
+    { "type": "box", "position": [-30, 3, 14], "size": [4, 6, 4] },
+    { "type": "box", "position": [14, 3, 30], "size": [4, 6, 4] },
+    { "type": "box", "position": [-14, 3, -30], "size": [4, 6, 4] },
+    { "type": "ramp", "position": [26, -0.25, 26], "size": [6, 3, 8], "angle": 16 },
+    { "type": "ramp", "position": [-26, -0.25, -26], "size": [6, 3, 8], "angle": -16 }
+  ],
+  "pickupSpawns": [
+    { "x": -22, "z": 0 },
+    { "x": 22, "z": 0 },
+    { "x": 0, "z": -22 },
+    { "x": 0, "z": 22 },
+    { "x": -13, "z": -13 },
+    { "x": 13, "z": 13 },
+    { "x": 13, "z": -13 },
+    { "x": -13, "z": 13 },
+    { "x": 0, "z": 30 },
+    { "x": 0, "z": -30 },
+    { "x": 30, "z": 0 },
+    { "x": -30, "z": 0 },
+    { "x": 26, "z": -8 },
+    { "x": -26, "z": 8 }
+  ],
+  "hazards": [
+    { "kind": "dot", "position": [0, 0.3, 0], "size": [14, 0.6, 14], "dps": 18 },
+    { "kind": "dot", "position": [18, 0.3, 18], "size": [5, 0.6, 5], "dps": 12 },
+    { "kind": "dot", "position": [-18, 0.3, -18], "size": [5, 0.6, 5], "dps": 12 },
+    { "kind": "dot", "position": [18, 0.3, -18], "size": [5, 0.6, 5], "dps": 12 },
+    { "kind": "dot", "position": [-18, 0.3, 18], "size": [5, 0.6, 5], "dps": 12 }
+  ],
+  "decor": [
+    { "kind": "pine", "position": [38, 20], "scale": 1.2 },
+    { "kind": "pine", "position": [-38, -20], "scale": 1.1 },
+    { "kind": "pine", "position": [38, -20] },
+    { "kind": "pine", "position": [-38, 20], "scale": 1.3 },
+    { "kind": "pine", "position": [20, 38] },
+    { "kind": "pine", "position": [-20, -38], "scale": 1.2 },
+    { "kind": "pine", "position": [20, -38], "scale": 0.9 },
+    { "kind": "pine", "position": [-20, 38] },
+    { "kind": "rock", "position": [24, 8], "scale": 1.2 },
+    { "kind": "rock", "position": [-24, -8] },
+    { "kind": "rock", "position": [8, -26] },
+    { "kind": "rock", "position": [-8, 26], "scale": 1.3 },
+    { "kind": "crystal", "position": [9, 9], "scale": 0.9 },
+    { "kind": "crystal", "position": [-9, -9], "scale": 0.9 },
+    { "kind": "crystal", "position": [9, -9], "scale": 0.8 },
+    { "kind": "crystal", "position": [-9, 9], "scale": 0.8 },
+    { "kind": "bush", "position": [30, -36] },
+    { "kind": "bush", "position": [-30, 36] },
+    { "kind": "bush", "position": [36, 30] },
+    { "kind": "bush", "position": [-36, -30] }
+  ]
+}

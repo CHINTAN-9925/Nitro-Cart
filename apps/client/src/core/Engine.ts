@@ -1,17 +1,60 @@
 import * as THREE from 'three';
 import RAPIER from '@dimforge/rapier3d-compat';
-import { FIXED_DT, MATCH_DURATION_S } from '@nitro-clash/shared';
+import {
+  COMBAT,
+  SIM_DT,
+  MATCH_DURATION_S,
+  MatchPhase,
+  STATUS_BOOSTING,
+  STATUS_DEAD,
+  STATUS_STUNNED,
+  KART_PHYSICS,
+  MAP_IDS,
+  WeaponType,
+  getMap,
+  selectTarget,
+  yawFromRotation,
+  type JoinInfo,
+  type KartMod,
+  type TargetCandidate,
+  type WireSnapshot,
+} from '@nitro-clash/shared';
 import { PhysicsWorld } from '../physics/PhysicsWorld';
 import { Kart } from '../ecs/Kart';
+import { RemoteKart } from '../ecs/RemoteKart';
 import { InputManager } from '../input/InputManager';
 import { CameraController } from './CameraController';
 import { ArenaLoader } from '../maps/ArenaLoader';
-import { gameStore } from '../state/gameStore';
+import { gameStore, playerName, type ScoreRow } from '../state/gameStore';
+import { NetworkClient } from '../networking/NetworkClient';
+import { SnapshotBuffer } from '../networking/SnapshotBuffer';
+import { PredictionManager } from '../networking/Prediction';
+import { InterpolationManager } from '../networking/Interpolation';
+import { PickupField } from '../ecs/Pickup';
+import { WEAPON_COLORS } from '../ecs/weaponVisuals';
+import { ProjectileField } from '../ecs/ProjectileField';
+import { CombatFX } from '../effects/CombatFX';
+import { LockReticle } from '../effects/LockReticle';
+import { makeStunOverlay } from '../effects/statusFx';
+import { showPickupToast } from '../ui/PickupToast';
+
+const WS_URL = import.meta.env.VITE_WS_URL ?? 'ws://localhost:3001';
+
+/** Identity + server the Engine connects to — supplied by matchmaking. */
+export interface EngineOptions {
+  wsUrl?: string;
+  identity?: { accountId: string; displayName: string } | null;
+  /** Arena to load offline (map id, e.g. 'reactor_core'). Online the server's
+   *  map always wins — the join handshake announces it (JoinInfo.mapIdx). */
+  map?: string;
+}
 
 /**
- * Owns the render loop and orchestrates physics, driving, camera, arena and HUD
- * state. Uses a fixed-timestep accumulator so simulation is stable and
- * framerate-independent.
+ * Owns the render loop and orchestrates physics, driving, camera, arena, HUD,
+ * networking, and — in Phase 3 — combat: it renders server-owned projectiles,
+ * pickups, and effects, funnels combat events into the HUD store, predicts the
+ * local player's boost/stun, and reflects the authoritative match lifecycle.
+ * Offline it degrades to single-player driving (Phase 1 behaviour).
  */
 export class Engine {
   private renderer: THREE.WebGLRenderer;
@@ -25,13 +68,42 @@ export class Engine {
   private cameraCtl!: CameraController;
   private arena!: ArenaLoader;
 
+  // Networking (multiplayer mode only).
+  private network = new NetworkClient();
+  private buffer = new SnapshotBuffer();
+  private prediction = new PredictionManager();
+  private interp = new InterpolationManager();
+  private remotes = new Map<number, RemoteKart>();
+  private multiplayer = false;
+  private wsUrl = WS_URL;
+  private mapId = 'scrapyard';
+  private identity: { accountId: string; displayName: string } | null = null;
+  private localNetId: number | null = null;
+  private localId: string | null = null;
+  private pendingSnapshot: WireSnapshot | null = null;
+  private lastReconcileError = 0;
+
+  // Combat / lifecycle.
+  private pickups!: PickupField;
+  private projectiles!: ProjectileField;
+  private fx!: CombatFX;
+  private lockReticle!: LockReticle;
+  private stunOverlay = makeStunOverlay();
+  private spectatorBanner = makeSpectatorBanner();
+  private matchPhase: MatchPhase = MatchPhase.WAITING;
+  private localStatus = 0;
+  private localDead = false;
+
   private accumulator = 0;
   private matchTime = MATCH_DURATION_S;
   private fpsSmoothed = 60;
   private storeTimer = 0;
 
-  static async create(canvas: HTMLCanvasElement): Promise<Engine> {
+  static async create(canvas: HTMLCanvasElement, opts?: EngineOptions): Promise<Engine> {
     const engine = new Engine(canvas);
+    if (opts?.wsUrl) engine.wsUrl = opts.wsUrl;
+    if (opts?.map) engine.mapId = opts.map;
+    engine.identity = opts?.identity ?? null;
     await engine.init();
     return engine;
   }
@@ -42,6 +114,10 @@ export class Engine {
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    // Filmic tone mapping so bright emissive materials (pickups, boost trails)
+    // roll off instead of blowing out to white glare on a real GPU.
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = 1.0;
 
     this.scene = new THREE.Scene();
     this.scene.background = new THREE.Color(0x1a1e26);
@@ -52,22 +128,222 @@ export class Engine {
     this.camera.lookAt(0, 0, 0);
 
     this.setupLighting();
+    document.body.append(this.stunOverlay, this.spectatorBanner);
     window.addEventListener('resize', () => this.handleResize());
+  }
+
+  /** Local wire id (for the HUD to mark "you"). */
+  get myNetId(): number | null {
+    return this.localNetId;
   }
 
   private async init(): Promise<void> {
     this.physics = await PhysicsWorld.create();
-    this.arena = ArenaLoader.load(this.physics.world, this.scene);
+
+    // Connect BEFORE building the world: the join handshake carries the arena
+    // this room simulates (JoinInfo.mapIdx), and the client must build exactly
+    // that collision geometry or driving desyncs into rubber-banding. Offline
+    // (or if the server never answers) we keep the menu/URL-requested map.
+    const joined = await this.connectAndAwaitJoin();
+    const serverMap = joined?.mapIdx !== undefined ? MAP_IDS[joined.mapIdx] : undefined;
+    if (serverMap && serverMap !== this.mapId) {
+      console.info(`[net] server arena is '${serverMap}' (requested '${this.mapId}') — loading server's`);
+    }
+    if (serverMap) this.mapId = serverMap;
+
+    this.arena = ArenaLoader.load(this.physics.world, this.scene, getMap(this.mapId));
+    this.fitShadowsToArena();
+
+    // Sky + fog take the arena's theme so each map has its own atmosphere; fog
+    // range scales with arena size so big maps aren't swallowed at the walls.
+    const sky = new THREE.Color(this.arena.theme.sky);
+    const reach = Math.max(...this.arena.map.size);
+    this.scene.background = sky;
+    this.scene.fog = new THREE.Fog(sky, Math.max(40, reach * 0.7), Math.max(90, reach * 1.6));
 
     const spawn = this.arena.getSpawn(0);
-    this.kart = new Kart(this.physics.world, this.scene, spawn.position);
-    // Face the kart per its spawn angle.
     const yaw = THREE.MathUtils.degToRad(spawn.angle);
-    const q = new THREE.Quaternion().setFromEuler(new THREE.Euler(0, yaw, 0));
-    this.kart.body.setRotation({ x: q.x, y: q.y, z: q.z, w: q.w }, true);
+    this.kart = new Kart(this.physics.world, this.scene, spawn.position, yaw);
 
     this.cameraCtl = new CameraController(this.camera, this.physics.world, RAPIER);
+
+    this.pickups = new PickupField(this.scene, this.arena.map);
+    this.projectiles = new ProjectileField(this.scene);
+    this.fx = new CombatFX(this.scene);
+    this.lockReticle = new LockReticle(this.scene);
+    // Missile / singularity exhaust trail → combat FX puffs.
+    this.projectiles.onTrail = (pos, color) => this.fx.spawnPuff(pos, color);
+
+    // World exists — install the real message handlers, then replay anything
+    // that arrived during the handshake window.
+    this.installNetworkHandlers();
+    if (joined) this.applyLocalJoin(joined);
+    for (const info of this.earlyJoins) this.spawnRemote(info);
+    this.earlyJoins = [];
   }
+
+  /** Build the ws URL, appending backend identity so the server can report the
+   *  match against a real account when the player is authenticated. */
+  private connectUrl(): string {
+    if (!this.identity) return this.wsUrl;
+    const sep = this.wsUrl.includes('?') ? '&' : '?';
+    const q = new URLSearchParams({ accountId: this.identity.accountId, name: this.identity.displayName });
+    return `${this.wsUrl}${sep}${q.toString()}`;
+  }
+
+  /** Buffered non-local joins that arrive before the world is built. */
+  private earlyJoins: JoinInfo[] = [];
+
+  /**
+   * Attempt to join the game server and wait for our own PlayerJoined — it
+   * decides which arena to build. Falls back to offline single-player when no
+   * server is reachable; returns null then (and on a handshake timeout, which
+   * only guards a misbehaving server so the client can't hang on a black
+   * screen). Until installNetworkHandlers() runs, every other message type is
+   * a no-op: snapshots are continuous state, so dropping the handful received
+   * during the handshake loses nothing.
+   */
+  private async connectAndAwaitJoin(): Promise<JoinInfo | null> {
+    let you: (j: JoinInfo | null) => void = () => {};
+    const youJoined = new Promise<JoinInfo | null>((r) => (you = r));
+    this.network.onPlayerJoined = (info) => {
+      if (info.isYou) you(info);
+      else this.earlyJoins.push(info);
+    };
+
+    try {
+      await this.network.connect(this.connectUrl());
+      this.multiplayer = true;
+      console.info(`[net] connected to ${this.wsUrl}`);
+    } catch {
+      this.multiplayer = false;
+      this.matchPhase = MatchPhase.PLAYING; // offline: just drive
+      gameStore.getState().setMatchPhase(MatchPhase.PLAYING);
+      console.info('[net] no server — running offline single-player');
+      this.showOfflineBanner();
+      return null;
+    }
+
+    const timeout = new Promise<null>((r) => setTimeout(() => r(null), 5000));
+    return Promise.race([youJoined, timeout]);
+  }
+
+  private applyLocalJoin(info: JoinInfo): void {
+    this.localNetId = info.netId;
+    this.localId = info.id;
+    this.kart.body.setTranslation(info.spawn, true);
+    this.kart.body.setRotation(quatFromYaw(info.yaw), true);
+    this.kart.body.setLinvel({ x: 0, y: 0, z: 0 }, true);
+    this.kart.body.setAngvel({ x: 0, y: 0, z: 0 }, true);
+  }
+
+  private spawnRemote(info: JoinInfo): void {
+    if (this.remotes.has(info.netId)) return;
+    const rk = new RemoteKart(this.scene);
+    rk.setState(info.spawn, info.yaw);
+    this.remotes.set(info.netId, rk);
+  }
+
+  /** Wire up all server->client reactions. Requires the world (arena, kart,
+   *  pickups, FX) to exist — see init() for the handshake ordering. */
+  private installNetworkHandlers(): void {
+    this.network.onPlayerJoined = (info) => {
+      if (info.isYou) this.applyLocalJoin(info);
+      else this.spawnRemote(info);
+    };
+
+    this.network.onPlayerLeft = (netId) => {
+      this.remotes.get(netId)?.dispose();
+      this.remotes.delete(netId);
+    };
+
+    this.network.onSnapshot = (snap) => {
+      this.buffer.push(snap);
+      this.pendingSnapshot = snap;
+      this.consumeSnapshotForUI(snap);
+    };
+
+    // ---- Combat events ----
+    this.network.onShotFired = (m) => {
+      this.fx.spawnTracer(m.origin, m.end, m.didHit);
+      const d = { x: m.end.x - m.origin.x, y: m.end.y - m.origin.y, z: m.end.z - m.origin.z };
+      this.fx.spawnMuzzleFlash(m.origin, d);
+      if (m.shooterNetId === this.localNetId) {
+        this.kart.kick(0.35); // light hitscan recoil
+        this.cameraCtl.addShake(0.03);
+      }
+    };
+
+    this.network.onHitConfirm = (m) => {
+      if (m.victimNetId === this.localNetId) {
+        this.cameraCtl.addShake(Math.min(0.5, 0.06 + m.damage * 0.008));
+      }
+      const pos = this.kartPosition(m.victimNetId);
+      if (pos) this.fx.spawnImpact(pos, 1.6);
+    };
+
+    this.network.onDeath = (m) => {
+      const killer = m.killerNetId !== null ? playerName(m.killerNetId) : 'the arena';
+      const victim = playerName(m.victimNetId);
+      const own = m.killerNetId === this.localNetId;
+      gameStore.getState().addKill(killer, victim, m.weapon, own);
+      if (m.victimNetId === this.localNetId) {
+        this.localDead = true;
+        gameStore.getState().setDeath(true, m.killerNetId !== null ? killer : '');
+      }
+    };
+
+    this.network.onRespawn = (m) => {
+      if (m.netId === this.localNetId) {
+        this.localDead = false;
+        this.kart.body.setTranslation(m.position, true);
+        this.kart.body.setRotation(quatFromYaw(m.yaw), true);
+        this.kart.body.setLinvel({ x: 0, y: 0, z: 0 }, true);
+        this.kart.body.setAngvel({ x: 0, y: 0, z: 0 }, true);
+        this.prediction.reset();
+        gameStore.getState().setDeath(false);
+      }
+    };
+
+    this.network.onPickupCollected = (m) => {
+      const pos = this.kartPosition(m.netId);
+      // Burst in the collected weapon's signature color — same hue as the
+      // crate icon and the HUD slot, so the grant reads instantly.
+      if (pos) this.fx.spawnPuff(pos, WEAPON_COLORS[m.weapon]);
+      if (m.netId === this.localNetId) showPickupToast(m.weapon);
+    };
+
+    this.network.onMatchState = (m) => {
+      this.matchPhase = m.phase;
+      this.matchTime = m.clockMs / 1000;
+      gameStore.getState().setMatchPhase(m.phase);
+      if (m.phase !== MatchPhase.ENDED) gameStore.getState().setResults(null);
+    };
+
+    this.network.onMatchEnd = (m) => gameStore.getState().setResults(m.results);
+
+    // Phase 5: mode objective state (team scores, flags, hill, safe-zone).
+    this.network.onObjective = (o) => gameStore.getState().setObjective(o);
+  }
+
+  /** Persistent banner so the player understands why there's no combat/pickups
+   *  (the client fell back to offline driving because no server was reachable). */
+  private showOfflineBanner(): void {
+    if (document.getElementById('offline-banner')) return;
+    const el = document.createElement('div');
+    el.id = 'offline-banner';
+    el.textContent = 'OFFLINE — no game server reachable · driving only (no combat or pickups)';
+    el.style.cssText = [
+      'position:fixed', 'top:0', 'left:0', 'right:0', 'z-index:9999',
+      'padding:8px 12px', 'text-align:center',
+      'font:600 13px/1.4 system-ui,sans-serif', 'letter-spacing:0.02em',
+      'color:#ffdca8', 'background:rgba(120,40,20,0.92)',
+      'border-bottom:1px solid rgba(255,180,120,0.4)', 'pointer-events:none',
+    ].join(';');
+    document.body.append(el);
+  }
+
+  private sun!: THREE.DirectionalLight;
 
   private setupLighting(): void {
     const ambient = new THREE.AmbientLight(0xffffff, 0.55);
@@ -81,6 +357,20 @@ export class Engine {
     dir.shadow.camera.bottom = -40;
     dir.shadow.camera.far = 100;
     this.scene.add(ambient, dir);
+    this.sun = dir;
+  }
+
+  /** Widen the sun's shadow frustum to the loaded arena so large maps keep
+   *  shadows out to the walls (the default ±40 was tuned for 50u arenas). */
+  private fitShadowsToArena(): void {
+    const half = Math.max(...this.arena.map.size) * 0.62;
+    const cam = this.sun.shadow.camera;
+    cam.left = -half;
+    cam.right = half;
+    cam.top = half;
+    cam.bottom = -half;
+    cam.far = Math.max(100, half * 3);
+    cam.updateProjectionMatrix();
   }
 
   private handleResize(): void {
@@ -100,28 +390,68 @@ export class Engine {
   }
 
   private update(delta: number): void {
-    // Poll once per frame; reuse across fixed substeps.
-    const input = this.input.poll();
+    const canDrive =
+      (!this.multiplayer || this.matchPhase === MatchPhase.PLAYING) && !this.localDead;
 
-    this.accumulator += delta;
-    let steps = 0;
-    while (this.accumulator >= FIXED_DT && steps < 5) {
-      this.kart.applyInput(input, FIXED_DT);
-      this.physics.step();
-      this.accumulator -= FIXED_DT;
-      steps++;
+    // --- Fixed-step simulation while we're allowed to drive ---
+    if (canDrive) {
+      this.accumulator += delta;
+      let steps = 0;
+      const mod = this.localMod();
+      while (this.accumulator >= SIM_DT && steps < 5) {
+        const input = this.input.poll();
+        this.kart.applyInput(input, SIM_DT, mod);
+        this.physics.step();
+        if (this.multiplayer) {
+          this.prediction.recordInput(input, this.kart.body);
+          this.network.sendInput(input);
+        }
+        this.accumulator -= SIM_DT;
+        steps++;
+      }
+    } else {
+      this.accumulator = 0; // frozen phases / dead: don't bank driving time
     }
 
-    this.kart.syncMesh();
+    // --- Reconcile (playing) or follow authority verbatim (frozen/dead) ---
+    if (this.multiplayer && this.pendingSnapshot && this.localNetId !== null) {
+      const mine = this.pendingSnapshot.players.find((p) => p.netId === this.localNetId);
+      if (mine) {
+        if (canDrive) {
+          this.lastReconcileError = this.prediction.reconcile(mine, this.kart.body, this.physics.world);
+        } else {
+          this.kart.body.setTranslation(mine.position, true);
+          this.kart.body.setRotation(quatFromYaw(mine.yaw), true);
+          this.kart.body.setLinvel({ x: 0, y: 0, z: 0 }, true);
+        }
+      }
+      this.pendingSnapshot = null;
+    }
+
+    // Render the local kart smoothly at 60 fps by extrapolating over the render
+    // time not yet folded into a 30 Hz physics step. Frozen/dead: no leftover to
+    // extrapolate (accumulator is zeroed above), so the kart snaps to authority.
+    this.kart.updateVisuals(delta);
+    this.kart.syncMesh(canDrive ? this.accumulator : 0);
+    this.kart.setStatus(this.localStatus);
+
+    if (this.multiplayer) this.updateRemotes();
+
+    // --- Combat visuals ---
+    this.updateLockReticle();
+    this.lockReticle.update(delta);
+    this.pickups.update(delta);
+    this.projectiles.update(delta);
+    this.fx.update(delta);
     this.cameraCtl.update(this.kart.mesh, delta);
 
-    // Match countdown.
-    this.matchTime = Math.max(0, this.matchTime - delta);
+    // Offline single-player keeps its own countdown (no server clock).
+    if (!this.multiplayer) this.matchTime = Math.max(0, this.matchTime - delta);
 
     // FPS (smoothed).
-    if (delta > 0) this.fpsSmoothed += ((1 / delta) - this.fpsSmoothed) * 0.1;
+    if (delta > 0) this.fpsSmoothed += (1 / delta - this.fpsSmoothed) * 0.1;
 
-    // Throttle HUD store writes to ~10 Hz to avoid needless churn.
+    // Throttle HUD store writes to ~10 Hz.
     this.storeTimer += delta;
     if (this.storeTimer >= 0.1) {
       this.storeTimer = 0;
@@ -130,6 +460,170 @@ export class Engine {
       st.setFps(this.fpsSmoothed);
       st.setMatchTime(this.matchTime);
     }
+  }
+
+  /** Local movement modifier predicted from the latest known status byte. */
+  private localMod(): KartMod {
+    return {
+      speedMultiplier: this.localStatus & STATUS_BOOSTING ? KART_PHYSICS.boostMultiplier : 1,
+      disabled: (this.localStatus & STATUS_STUNNED) !== 0,
+    };
+  }
+
+  private updateRemotes(): void {
+    const transforms = this.interp.interpolate(this.buffer, performance.now());
+    const latest = this.buffer.latest();
+    const statusById = new Map(latest?.players.map((p) => [p.netId, p.status ?? 0]) ?? []);
+    for (const [netId, tf] of transforms) {
+      if (netId === this.localNetId) continue;
+      let rk = this.remotes.get(netId);
+      if (!rk) {
+        rk = new RemoteKart(this.scene);
+        this.remotes.set(netId, rk);
+      }
+      rk.setState(tf.position, tf.yaw);
+      rk.setStatus(statusById.get(netId) ?? 0);
+    }
+  }
+
+  /** Pull per-snapshot data the UI needs: local vitals, roster, status, pickups. */
+  private consumeSnapshotForUI(snap: WireSnapshot): void {
+    this.pickups.sync(snap.pickups);
+    const { removed, spawned } = this.projectiles.sync(snap.projectiles);
+    for (const pos of removed) this.fx.spawnImpact({ x: pos.x, y: pos.y, z: pos.z });
+    for (const s of spawned) {
+      if (s.type === WeaponType.MINE) {
+        this.fx.spawnPuff(s.position, 0xff5533); // drop puff
+        continue;
+      }
+      if (s.type === WeaponType.SINGULARITY) {
+        // Violet burst both when the orb launches and when the vortex entity
+        // appears at the collapse point (they're separate wire ids). Only the
+        // launch — near the shooter — gets recoil/shake.
+        this.fx.spawnPuff(s.position, 0xa970ff);
+        const owner = this.kartPosition(s.ownerNetId);
+        const nearOwner =
+          owner && Math.hypot(s.position.x - owner.x, s.position.z - owner.z) < 3;
+        if (nearOwner && s.ownerNetId === this.localNetId) {
+          this.kart.kick(0.7);
+          this.cameraCtl.addShake(0.06);
+        }
+        continue;
+      }
+      // Missile launch: flash along the initial flight direction + heavy
+      // recoil/camera punch for the local shooter.
+      const owner = this.kartPosition(s.ownerNetId);
+      const dir = owner
+        ? { x: s.position.x - owner.x, y: 0, z: s.position.z - owner.z }
+        : { x: 0, y: 1, z: 0 };
+      this.fx.spawnMuzzleFlash(s.position, dir);
+      if (s.ownerNetId === this.localNetId) {
+        this.kart.kick(1);
+        this.cameraCtl.addShake(0.09);
+      }
+    }
+
+    const rows: ScoreRow[] = [];
+    for (const p of snap.players) {
+      const isLocal = p.netId === this.localNetId;
+      rows.push({
+        netId: p.netId,
+        name: playerName(p.netId),
+        kills: p.score,
+        deaths: p.deaths,
+        score: p.score,
+        isLocal,
+      });
+      if (isLocal) {
+        this.localStatus = p.status ?? 0;
+        this.syncLocalDeadFromStatus();
+        this.stunOverlay.style.display = this.localStatus & STATUS_STUNNED ? 'block' : 'none';
+        const st = gameStore.getState();
+        st.setHealth(p.health);
+        st.setWeapon(p.weapon, p.ammo);
+        st.setScore(p.score);
+      }
+    }
+    gameStore.getState().setScoreboard(rows);
+  }
+
+  /**
+   * Show the lock-on ring over the kart the local player's weapon would
+   * auto-aim at right now. Mirrors the server: same shared `selectTarget`
+   * scoring, same per-weapon cone, plus a client-side LOS ray so the ring
+   * doesn't glow through walls the server would refuse to shoot through.
+   */
+  private updateLockReticle(): void {
+    const weapon = gameStore.getState().weapon;
+    const lockable =
+      weapon === WeaponType.MISSILE || weapon === WeaponType.MACHINE_GUN || weapon === WeaponType.LASER;
+    const snap = this.buffer.latest();
+    if (!this.multiplayer || !lockable || this.localDead || !snap || this.matchPhase !== MatchPhase.PLAYING) {
+      this.lockReticle.hide();
+      return;
+    }
+
+    const fov = weapon === WeaponType.MISSILE ? COMBAT.autoAimFovRad : COMBAT.hitscanAssistFovRad;
+    const range = weapon === WeaponType.MISSILE ? COMBAT.autoAimRange : COMBAT.hitscanRange;
+    const myTeam = snap.players.find((p) => p.netId === this.localNetId)?.team ?? 0;
+
+    const candidates: TargetCandidate[] = [];
+    for (const p of snap.players) {
+      if (p.netId === this.localNetId) continue;
+      if ((p.status ?? 0) & STATUS_DEAD) continue;
+      if (myTeam !== 0 && p.team === myTeam) continue;
+      candidates.push({ netId: p.netId, x: p.position.x, z: p.position.z });
+    }
+
+    const kp = this.kart.body.translation();
+    const shooter = { x: kp.x, z: kp.z, yaw: yawFromRotation(this.kart.body.rotation()) };
+    const pick = selectTarget(shooter, candidates, fov, range, (netId) => {
+      // LOS: reject candidates hidden behind static geometry.
+      const c = candidates.find((cc) => cc.netId === netId);
+      if (!c) return true;
+      const dist = Math.hypot(c.x - kp.x, c.z - kp.z);
+      if (dist < 1e-3) return true;
+      const dir = { x: (c.x - kp.x) / dist, y: 0, z: (c.z - kp.z) / dist };
+      const ray = new RAPIER.Ray({ x: kp.x, y: kp.y + 0.2, z: kp.z }, dir);
+      const hit = this.physics.world.castRay(ray, dist - 0.6, true, undefined, undefined, undefined, this.kart.body);
+      return hit !== null; // something solid before the target — no lock
+    });
+
+    const mesh = pick ? this.remotes.get(pick.netId)?.mesh : null;
+    if (mesh) this.lockReticle.showAt(mesh.position);
+    else this.lockReticle.hide();
+  }
+
+  /**
+   * Keep `localDead` in lockstep with the snapshot's authoritative STATUS_DEAD
+   * bit. The Death/Respawn event stream normally drives it, but a client that
+   * joins mid-match never gets those events — the server just spawns it dead as
+   * a frozen "wait for next match" spectator. Without this sync the client kept
+   * predicting drive inputs against a disabled server body and rubber-banded at
+   * the spawn point forever. A banner explains the frozen kart; the death screen
+   * (with killer name) still owns the UX for real eliminations.
+   */
+  private syncLocalDeadFromStatus(): void {
+    const deadBit = (this.localStatus & STATUS_DEAD) !== 0;
+    if (deadBit === this.localDead) return;
+    this.localDead = deadBit;
+    if (deadBit) {
+      this.prediction.reset();
+      if (!gameStore.getState().death.active) this.spectatorBanner.style.display = 'block';
+    } else {
+      this.spectatorBanner.style.display = 'none';
+      gameStore.getState().setDeath(false);
+    }
+  }
+
+  private kartPosition(netId: number): { x: number; y: number; z: number } | null {
+    if (netId === this.localNetId) {
+      const p = this.kart.body.translation();
+      return { x: p.x, y: p.y, z: p.z };
+    }
+    const rk = this.remotes.get(netId);
+    if (rk) return { x: rk.mesh.position.x, y: rk.mesh.position.y, z: rk.mesh.position.z };
+    return null;
   }
 
   /** Reposition the kart to a known pose (evaluation/debug aid). */
@@ -145,24 +639,88 @@ export class Engine {
   getDebugState(): EngineDebugState {
     const p = this.kart.body.translation();
     const fwd = this.kart.getForwardVector();
+    const st = gameStore.getState();
+    const mp = this.kart.mesh.position;
     return {
+      mapId: this.mapId,
       kart: { x: p.x, y: p.y, z: p.z },
+      // RENDERED position — smoothness must be judged here, not on the physics
+      // body (the mesh is what the player sees; the body steps at 30 Hz).
+      meshPos: { x: mp.x, y: mp.y, z: mp.z },
       speed: this.kart.getSpeed(),
       forwardSpeed: this.kart.getForwardSpeed(),
-      heading: Math.atan2(fwd.x, -fwd.z), // yaw in radians
+      heading: Math.atan2(fwd.x, -fwd.z),
       camera: { x: this.camera.position.x, y: this.camera.position.y, z: this.camera.position.z },
       fps: this.fpsSmoothed,
       matchTime: this.matchTime,
+      net: {
+        multiplayer: this.multiplayer,
+        connected: this.network.connected,
+        localNetId: this.localNetId,
+        localId: this.localId,
+        remoteCount: this.remotes.size,
+        pendingInputs: this.prediction.pendingCount,
+        reconcileError: this.lastReconcileError,
+      },
+      combat: {
+        phase: this.matchPhase,
+        health: st.health,
+        weapon: st.weapon,
+        ammo: st.ammo,
+        score: st.score,
+        dead: this.localDead,
+        status: this.localStatus,
+      },
     };
   }
 }
 
+function quatFromYaw(yaw: number): { x: number; y: number; z: number; w: number } {
+  return { x: 0, y: Math.sin(yaw / 2), z: 0, w: Math.cos(yaw / 2) };
+}
+
+/** Banner shown while the server holds the local player as a dead spectator
+ *  (joined mid-match); hidden the moment the STATUS_DEAD bit clears. */
+function makeSpectatorBanner(): HTMLDivElement {
+  const el = document.createElement('div');
+  el.textContent = 'MATCH IN PROGRESS — spectating · you join at the next round';
+  el.style.cssText = [
+    'position:fixed', 'top:0', 'left:0', 'right:0', 'z-index:9998', 'display:none',
+    'padding:8px 12px', 'text-align:center',
+    'font:600 13px/1.4 system-ui,sans-serif', 'letter-spacing:0.02em',
+    'color:#cfe4ff', 'background:rgba(20,50,110,0.92)',
+    'border-bottom:1px solid rgba(140,190,255,0.4)', 'pointer-events:none',
+  ].join(';');
+  return el;
+}
+
 export interface EngineDebugState {
+  /** Arena actually loaded (server-announced when online). */
+  mapId: string;
   kart: { x: number; y: number; z: number };
+  meshPos: { x: number; y: number; z: number };
   speed: number;
   forwardSpeed: number;
   heading: number;
   camera: { x: number; y: number; z: number };
   fps: number;
   matchTime: number;
+  net: {
+    multiplayer: boolean;
+    connected: boolean;
+    localNetId: number | null;
+    localId: string | null;
+    remoteCount: number;
+    pendingInputs: number;
+    reconcileError: number;
+  };
+  combat: {
+    phase: MatchPhase;
+    health: number;
+    weapon: string | null;
+    ammo: number;
+    score: number;
+    dead: boolean;
+    status: number;
+  };
 }

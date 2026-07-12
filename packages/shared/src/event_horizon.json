@@ -1,0 +1,89 @@
+{
+  "name": "Event Horizon",
+  "description": "A collapsing star strewn with obsidian and violet shard-light. Pinwheel baffles orbit a lethal core ringed by an accretion field — boost the ramps to jump the horizon, or pay the toll.",
+  "size": [96, 96],
+  "theme": {
+    "sky": "#120b20",
+    "ground": "#241c3e",
+    "grid": "#4a3a70",
+    "wall": "#453064",
+    "obstacle": "#584080",
+    "ramp": "#7d4fd8",
+    "accent": "#b070ff"
+  },
+  "spawnPoints": [
+    { "x": 0, "z": -38, "angle": 200 },
+    { "x": 36, "z": 24, "angle": 76 },
+    { "x": 0, "z": 38, "angle": 20 },
+    { "x": -36, "z": -24, "angle": 256 },
+    { "x": 38, "z": 0, "angle": 110 },
+    { "x": -24, "z": 36, "angle": 346 },
+    { "x": -38, "z": 0, "angle": 290 },
+    { "x": 24, "z": -36, "angle": 166 }
+  ],
+  "walls": [
+    { "type": "box", "position": [0, 2, -48], "size": [96, 4, 1] },
+    { "type": "box", "position": [0, 2, 48], "size": [96, 4, 1] },
+    { "type": "box", "position": [-48, 2, 0], "size": [1, 4, 96] },
+    { "type": "box", "position": [48, 2, 0], "size": [1, 4, 96] }
+  ],
+  "obstacles": [
+    { "type": "box", "position": [12, 1.5, -20], "size": [16, 3, 2] },
+    { "type": "box", "position": [20, 1.5, 12], "size": [2, 3, 16] },
+    { "type": "box", "position": [-12, 1.5, 20], "size": [16, 3, 2] },
+    { "type": "box", "position": [-20, 1.5, -12], "size": [2, 3, 16] },
+    { "type": "box", "position": [34, 2.5, 34], "size": [4, 5, 4] },
+    { "type": "box", "position": [-34, 2.5, 34], "size": [4, 5, 4] },
+    { "type": "box", "position": [34, 2.5, -34], "size": [4, 5, 4] },
+    { "type": "box", "position": [-34, 2.5, -34], "size": [4, 5, 4] },
+    { "type": "box", "position": [15, 1, 0], "size": [3, 2, 3] },
+    { "type": "box", "position": [-15, 1, 0], "size": [3, 2, 3] },
+    { "type": "box", "position": [8, 0.9, -28], "size": [3, 1.8, 3] },
+    { "type": "box", "position": [-8, 0.9, 28], "size": [3, 1.8, 3] },
+    { "type": "box", "position": [30, 0.9, 6], "size": [3, 1.8, 3] },
+    { "type": "box", "position": [-30, 0.9, -6], "size": [3, 1.8, 3] },
+    { "type": "ramp", "position": [0, -0.25, -13.5], "size": [5, 2.5, 7], "angle": -16 },
+    { "type": "ramp", "position": [0, -0.25, 13.5], "size": [5, 2.5, 7], "angle": 16 }
+  ],
+  "pickupSpawns": [
+    { "x": 0, "z": -20 },
+    { "x": 0, "z": 20 },
+    { "x": 20, "z": 0 },
+    { "x": -20, "z": 0 },
+    { "x": 4.8, "z": -4.8 },
+    { "x": -4.8, "z": 4.8 },
+    { "x": 30, "z": -30 },
+    { "x": -30, "z": 30 },
+    { "x": 0, "z": 30 },
+    { "x": 0, "z": -30 },
+    { "x": 34, "z": 12 },
+    { "x": -34, "z": -12 },
+    { "x": 12, "z": 34 },
+    { "x": -12, "z": -34 }
+  ],
+  "hazards": [
+    { "kind": "dot", "position": [0, 0.3, 0], "size": [7, 0.6, 7], "dps": 32 },
+    { "kind": "dot", "position": [0, 0.3, -7.5], "size": [23, 0.6, 8], "dps": 12 },
+    { "kind": "dot", "position": [0, 0.3, 7.5], "size": [23, 0.6, 8], "dps": 12 },
+    { "kind": "dot", "position": [-7.5, 0.3, 0], "size": [8, 0.6, 7], "dps": 12 },
+    { "kind": "dot", "position": [7.5, 0.3, 0], "size": [8, 0.6, 7], "dps": 12 }
+  ],
+  "decor": [
+    { "kind": "crystal", "position": [14, 26] },
+    { "kind": "crystal", "position": [-14, -26] },
+    { "kind": "crystal", "position": [26, -14], "scale": 0.85 },
+    { "kind": "crystal", "position": [-26, 14], "scale": 0.85 },
+    { "kind": "crystal", "position": [42, 42], "scale": 1.3 },
+    { "kind": "crystal", "position": [-42, -42], "scale": 1.3 },
+    { "kind": "crystal", "position": [42, -42], "scale": 1.1 },
+    { "kind": "crystal", "position": [-42, 42], "scale": 1.1 },
+    { "kind": "rock", "position": [24, 24], "scale": 1.2 },
+    { "kind": "rock", "position": [-24, -24], "scale": 1.2 },
+    { "kind": "rock", "position": [24, -24] },
+    { "kind": "rock", "position": [-24, 24] },
+    { "kind": "pillar", "position": [6, -24] },
+    { "kind": "pillar", "position": [-6, -24] },
+    { "kind": "pillar", "position": [6, 24] },
+    { "kind": "pillar", "position": [-6, 24] }
+  ]
+}

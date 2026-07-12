@@ -9,8 +9,11 @@ export class InputManager {
   private keys = new Set<string>();
   private gamepadIndex: number | null = null;
   private inputSeq = 0;
-  private mouseX = 0;
-  private mouseY = 0;
+  // Default to screen centre so a player who never touches the mouse (keyboard /
+  // gamepad only) reports aimAngle 0 — i.e. "fire straight ahead" — instead of a
+  // stray bearing toward the top-left corner (mouse 0,0).
+  private mouseX = typeof window !== 'undefined' ? window.innerWidth / 2 : 0;
+  private mouseY = typeof window !== 'undefined' ? window.innerHeight / 2 : 0;
 
   constructor() {
     window.addEventListener('keydown', (e) => {
@@ -55,8 +58,8 @@ export class InputManager {
     if (this.keys.has('KeyS') || this.keys.has('ArrowDown')) throttle = -1;
     if (this.keys.has('KeyA') || this.keys.has('ArrowLeft')) steering = -1;
     if (this.keys.has('KeyD') || this.keys.has('ArrowRight')) steering = 1;
-    if (this.keys.has('Space')) brake = true;
-    if (this.keys.has('KeyF') || this.keys.has('Enter')) fire = true;
+    if (this.keys.has('ShiftLeft') || this.keys.has('ShiftRight')) brake = true;
+    if (this.keys.has('KeyF') || this.keys.has('Space')) fire = true;
 
     // Gamepad overrides keyboard when present
     const pad = this.getGamepad();

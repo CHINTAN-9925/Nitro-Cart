@@ -26,7 +26,7 @@ npm install
 npm run dev        # client on http://localhost:5173
 ```
 
-Drive with **WASD** / arrow keys (or a gamepad). **Space** = brake.
+Drive with **WASD** / arrow keys (or a gamepad). **Space** (or **F**) = fire, **Shift** = brake.
 
 ## Verify
 

@@ -1,112 +1,94 @@
 import RAPIER from '@dimforge/rapier3d-compat';
 import * as THREE from 'three';
-import { KART_PHYSICS, type PlayerInput, type Vec3 } from '@nitro-clash/shared';
+import {
+  KART_PHYSICS,
+  STATUS_BOOSTING,
+  STATUS_SHIELDED,
+  applyKartInput,
+  createKartBody,
+  type KartMod,
+  type PlayerInput,
+  type Vec3,
+} from '@nitro-clash/shared';
+import { createKartMesh, spinWheels, steerFrontWheels, type KartMesh } from './kartMesh';
+import { makeShieldSphere } from '../effects/statusFx';
 
 const K = KART_PHYSICS;
 
+// Reused scratch to keep syncMesh allocation-free at 60 fps.
+const _q = new THREE.Quaternion();
+const _spin = new THREE.Quaternion();
+const _up = new THREE.Vector3(0, 1, 0);
+
 /**
- * Arcade kart. A Rapier dynamic rigid body driven by forces/impulses, tuned for
- * feel rather than realism. Rendered as a placeholder colored box.
- *
- * Design decisions (arcade feel, not a sim):
- *  - X/Z rotations are locked so the kart can never flip.
- *  - Throttle applies a forward force; braking damps linear velocity.
- *  - Steering sets angular velocity directly (scaled by speed) — far more stable
- *    than raw torque against an unknown inertia tensor, and prevents spin-out.
- *  - Lateral velocity is bled off each step ("grip") so the kart doesn't slide
- *    like it's on ice, and coasts to a stop instead of drifting forever.
+ * The LOCAL player's kart. Its motion is produced entirely by the shared
+ * {@link applyKartInput} step so client prediction stays bit-compatible with
+ * the authoritative server. This class only adds client-side concerns: the
+ * mesh and the cosmetic roll-into-turn.
  */
 export class Kart {
   readonly body: RAPIER.RigidBody;
   readonly mesh: THREE.Group;
   private readonly chassis: THREE.Group;
+  private readonly kartMesh: KartMesh;
+  private readonly shield: THREE.Mesh;
   private visualRoll = 0;
+  private recoil = 0;
+  private lastSteering = 0;
 
-  constructor(world: RAPIER.World, scene: THREE.Scene, position: Vec3) {
-    const bodyDesc = RAPIER.RigidBodyDesc.dynamic()
-      .setTranslation(position.x, position.y, position.z)
-      .setLinearDamping(K.linearDamping)
-      .setAngularDamping(K.angularDamping)
-      .enabledRotations(false, true, false); // lock pitch/roll — no flipping
-
-    this.body = world.createRigidBody(bodyDesc);
-
-    const colliderDesc = RAPIER.ColliderDesc.cuboid(
-      K.colliderHalfExtents.x,
-      K.colliderHalfExtents.y,
-      K.colliderHalfExtents.z,
-    )
-      .setMass(K.mass)
-      .setFriction(0.5)
-      .setRestitution(0.2);
-    world.createCollider(colliderDesc, this.body);
-
-    // Render: a group that follows the body, with an inner chassis we can tilt.
-    this.mesh = new THREE.Group();
-    this.chassis = new THREE.Group();
-    const bodyMesh = new THREE.Mesh(
-      new THREE.BoxGeometry(1.2, 0.8, 1.8),
-      new THREE.MeshStandardMaterial({ color: 0xff4444, metalness: 0.1, roughness: 0.6 }),
-    );
-    bodyMesh.position.y = 0.4;
-    bodyMesh.castShadow = true;
-    // A small nose block so orientation is readable while driving.
-    const nose = new THREE.Mesh(
-      new THREE.BoxGeometry(0.8, 0.4, 0.5),
-      new THREE.MeshStandardMaterial({ color: 0x222222 }),
-    );
-    nose.position.set(0, 0.5, -1.0);
-    this.chassis.add(bodyMesh, nose);
-    this.mesh.add(this.chassis);
+  constructor(world: RAPIER.World, scene: THREE.Scene, position: Vec3, yawRad = 0) {
+    this.body = createKartBody(world, position, yawRad);
+    this.kartMesh = createKartMesh(0xff4444);
+    this.mesh = this.kartMesh.group;
+    this.chassis = this.kartMesh.chassis;
+    this.shield = makeShieldSphere();
+    this.shield.visible = false;
+    this.mesh.add(this.shield);
     scene.add(this.mesh);
   }
 
-  applyInput(input: PlayerInput, dt: number): void {
-    // Velocity-driven arcade model. We track a signed forward speed and set the
-    // body's linear velocity directly along its heading each step. This makes
-    // the speed cap exact (no force/damping terminal-velocity surprises) and
-    // gives full lateral grip, so the kart can't slide or tunnel through walls.
-    const forward = this.getForwardVector(); // horizontal (X/Z rotation locked)
-    const v = this.body.linvel();
-    let fSpeed = v.x * forward.x + v.z * forward.z; // signed speed along heading
+  applyInput(input: PlayerInput, dt: number, mod?: KartMod): void {
+    // Physics is the shared, authoritative step — identical to the server. The
+    // optional modifier (boost speed / stun coast) is predicted locally from the
+    // status byte so the local player feels boost/stun instantly.
+    applyKartInput(this.body, input, dt, mod);
 
-    // --- Throttle / brake / coast ---
-    if (input.brake) {
-      fSpeed = approach(fSpeed, 0, K.braking * dt);
-    } else if (input.throttle > 0) {
-      fSpeed += K.acceleration * dt * input.throttle;
-    } else if (input.throttle < 0) {
-      fSpeed += K.acceleration * dt * input.throttle * K.reverseFactor;
-    } else {
-      // No throttle: coast down via passive friction.
-      fSpeed = approach(fSpeed, 0, K.friction * dt);
-    }
-
-    // --- Speed cap (exact) ---
-    const maxReverse = K.maxSpeed * K.reverseFactor;
-    fSpeed = Math.max(-maxReverse, Math.min(K.maxSpeed, fSpeed));
-
-    // --- Steering: direct angular velocity, reduced at high speed ---
-    const speedRatio = Math.min(Math.abs(fSpeed) / K.maxSpeed, 1);
-    const effectiveTurn = THREE.MathUtils.lerp(K.turnSpeed, K.turnSpeedAtMaxVel, speedRatio);
-    if (Math.abs(input.steering) > 0.05 && Math.abs(fSpeed) > 0.5) {
-      // Steering follows travel direction so reversing steers correctly.
-      const dir = fSpeed >= 0 ? 1 : -1;
-      const yaw = -input.steering * effectiveTurn * dir;
-      this.body.setAngvel(new RAPIER.Vector3(0, yaw, 0), true);
-    } else {
-      // Near-stopped with no steering: bleed residual spin so the kart doesn't
-      // rotate in place after a knock.
-      const av = this.body.angvel();
-      this.body.setAngvel(new RAPIER.Vector3(0, av.y * 0.85, 0), true);
-    }
-
-    // --- Apply velocity along heading; keep vertical component for gravity ---
-    this.body.setLinvel(new RAPIER.Vector3(forward.x * fSpeed, v.y, forward.z * fSpeed), true);
-
-    // --- Visual: roll the chassis into the turn (mesh only) ---
+    // Client-only cosmetic: roll the chassis into the turn.
+    const speedRatio = Math.min(Math.abs(this.getForwardSpeed()) / K.maxSpeed, 1);
     const targetRoll = -input.steering * 0.18 * speedRatio;
     this.visualRoll = THREE.MathUtils.lerp(this.visualRoll, targetRoll, Math.min(1, dt * 8));
+    this.lastSteering = input.steering;
+  }
+
+  /**
+   * Cosmetic weapon-launch recoil: the chassis pitches up and jolts back, then
+   * eases out over ~0.3s. Purely visual — the physics body never moves.
+   */
+  kick(strength = 1): void {
+    this.recoil = Math.min(1, this.recoil + 0.75 * strength);
+  }
+
+  /** Per-frame cosmetics (recoil decay, wheel roll/steer). Call once per render frame. */
+  updateVisuals(dt: number): void {
+    this.recoil = Math.max(0, this.recoil - dt * 3.5);
+    spinWheels(this.kartMesh, this.getForwardSpeed(), dt);
+    steerFrontWheels(this.kartMesh, this.lastSteering);
+  }
+
+  /** Reflect authoritative combat status on the local kart visuals. */
+  setStatus(status: number): void {
+    this.shield.visible = (status & STATUS_SHIELDED) !== 0;
+    const boosting = (status & STATUS_BOOSTING) !== 0;
+    this.chassis.traverse((o) => {
+      // Skip decorative always-on glow (headlights, exhaust tips).
+      if (o instanceof THREE.Mesh && !o.userData.staticEmissive) {
+        const m = o.material as THREE.MeshStandardMaterial;
+        if (m.emissive) {
+          m.emissive.setHex(boosting ? 0xff6622 : 0x000000);
+          m.emissiveIntensity = boosting ? 0.8 : 0;
+        }
+      }
+    });
   }
 
   getForwardVector(): THREE.Vector3 {
@@ -127,17 +109,39 @@ export class Kart {
     return v.x * forward.x + v.z * forward.z;
   }
 
-  syncMesh(): void {
+  /**
+   * Push the physics transform onto the render mesh. Physics steps at the fixed
+   * SIM_DT (30 Hz, to match the server) while we render at ~60 fps, so a raw copy
+   * makes the local kart jump every OTHER frame — a 30 Hz stutter against a 60 Hz
+   * world/camera that reads as "lag". To smooth it we extrapolate the mesh
+   * forward by `alpha` seconds — the render time already elapsed past the last
+   * simulated step — using the body's current linear/angular velocity. Unlike
+   * interpolation this adds zero input latency (we lead, never trail): the kart
+   * stays exactly as responsive while moving at a smooth 60 fps. Small overshoot
+   * on a hard collision is corrected on the very next physics step.
+   */
+  syncMesh(alpha = 0): void {
     const p = this.body.translation();
     const r = this.body.rotation();
-    this.mesh.position.set(p.x, p.y, p.z);
-    this.mesh.quaternion.set(r.x, r.y, r.z, r.w);
+    _q.set(r.x, r.y, r.z, r.w);
+    if (alpha > 0) {
+      const v = this.body.linvel();
+      // Extrapolate horizontally only — vertical velocity is dominated by
+      // gravity within a step, so leave Y on the authoritative body value.
+      this.mesh.position.set(p.x + v.x * alpha, p.y, p.z + v.z * alpha);
+      const w = this.body.angvel();
+      if (w.y !== 0) {
+        _spin.setFromAxisAngle(_up, w.y * alpha);
+        _q.premultiply(_spin);
+      }
+    } else {
+      this.mesh.position.set(p.x, p.y, p.z);
+    }
+    this.mesh.quaternion.copy(_q);
     this.chassis.rotation.z = this.visualRoll;
+    // Launch recoil: pitch the nose up and jolt the chassis back slightly.
+    const k = this.recoil * this.recoil; // ease-out curve
+    this.chassis.rotation.x = -k * 0.14;
+    this.chassis.position.z = k * 0.16;
   }
-}
-
-/** Move `current` toward `target` by at most `maxDelta`. */
-function approach(current: number, target: number, maxDelta: number): number {
-  if (Math.abs(target - current) <= maxDelta) return target;
-  return current + Math.sign(target - current) * maxDelta;
 }

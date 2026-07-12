@@ -1,0 +1,83 @@
+{
+  "name": "Sky Platform",
+  "description": "A floating garden riddled with void gaps — trees and lanterns line the edge of the drop. One careless drift is the end.",
+  "size": [84, 84],
+  "theme": {
+    "sky": "#2b3f5c",
+    "ground": "#46536a",
+    "grid": "#5c6c88",
+    "wall": "#7a8aa8",
+    "obstacle": "#8aa0c0",
+    "ramp": "#d0b070",
+    "accent": "#aaeeff"
+  },
+  "spawnPoints": [
+    { "x": 0, "z": -34, "angle": 180 },
+    { "x": 0, "z": 34, "angle": 0 },
+    { "x": -34, "z": 0, "angle": 270 },
+    { "x": 34, "z": 0, "angle": 90 },
+    { "x": 22, "z": -34, "angle": 180 },
+    { "x": -22, "z": 34, "angle": 0 },
+    { "x": 34, "z": -22, "angle": 90 },
+    { "x": -34, "z": 22, "angle": 270 }
+  ],
+  "walls": [
+    { "type": "box", "position": [0, 2, -42], "size": [84, 4, 1] },
+    { "type": "box", "position": [0, 2, 42], "size": [84, 4, 1] },
+    { "type": "box", "position": [-42, 2, 0], "size": [1, 4, 84] },
+    { "type": "box", "position": [42, 2, 0], "size": [1, 4, 84] }
+  ],
+  "obstacles": [
+    { "type": "box", "position": [0, 1, 0], "size": [10, 2, 10] },
+    { "type": "box", "position": [-20, 1, -20], "size": [5, 2, 5] },
+    { "type": "box", "position": [20, 1, 20], "size": [5, 2, 5] },
+    { "type": "box", "position": [16, 1, 26], "size": [8, 2, 3] },
+    { "type": "box", "position": [-16, 1, -26], "size": [8, 2, 3] },
+    { "type": "box", "position": [26, 1, 16], "size": [3, 2, 8] },
+    { "type": "box", "position": [-26, 1, -16], "size": [3, 2, 8] },
+    { "type": "ramp", "position": [11, -0.25, -24], "size": [5, 3, 7], "angle": -18 },
+    { "type": "ramp", "position": [-11, -0.25, 24], "size": [5, 3, 7], "angle": 18 }
+  ],
+  "pickupSpawns": [
+    { "x": 0, "z": 14 },
+    { "x": 0, "z": -14 },
+    { "x": 14, "z": 0 },
+    { "x": -14, "z": 0 },
+    { "x": -25, "z": 11 },
+    { "x": 25, "z": -11 },
+    { "x": 8, "z": 22 },
+    { "x": -8, "z": -22 },
+    { "x": 0, "z": 30 },
+    { "x": 0, "z": -30 },
+    { "x": 30, "z": 0 },
+    { "x": -30, "z": 0 },
+    { "x": 18, "z": -28 },
+    { "x": -18, "z": 28 }
+  ],
+  "hazards": [
+    { "kind": "kill", "position": [-14, 0.2, 14], "size": [8, 0.5, 8] },
+    { "kind": "kill", "position": [14, 0.2, -14], "size": [8, 0.5, 8] },
+    { "kind": "kill", "position": [28, 0.2, 28], "size": [10, 0.5, 10] },
+    { "kind": "kill", "position": [-28, 0.2, -28], "size": [10, 0.5, 10] }
+  ],
+  "decor": [
+    { "kind": "tree", "position": [36, 10], "scale": 1.1 },
+    { "kind": "tree", "position": [-36, -10] },
+    { "kind": "tree", "position": [36, -10], "scale": 1.2 },
+    { "kind": "tree", "position": [-36, 10] },
+    { "kind": "tree", "position": [10, 36] },
+    { "kind": "tree", "position": [-10, -36], "scale": 1.15 },
+    { "kind": "tree", "position": [10, -36] },
+    { "kind": "tree", "position": [-10, 36], "scale": 0.95 },
+    { "kind": "bush", "position": [6, 10] },
+    { "kind": "bush", "position": [-6, -10] },
+    { "kind": "bush", "position": [10, -6] },
+    { "kind": "bush", "position": [-10, 6] },
+    { "kind": "crystal", "position": [20, -20], "scale": 0.9 },
+    { "kind": "crystal", "position": [-20, 20], "scale": 0.9 },
+    { "kind": "lamp", "position": [0, -39] },
+    { "kind": "lamp", "position": [0, 39] },
+    { "kind": "lamp", "position": [-39, 0] },
+    { "kind": "lamp", "position": [39, 0] }
+  ]
+}

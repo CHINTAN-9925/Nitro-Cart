@@ -1,7 +1,28 @@
 import { chromium } from 'playwright';
+import { spawn } from 'node:child_process';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
-const URL = process.env.URL || 'http://localhost:5173/';
+const HERE = dirname(fileURLToPath(import.meta.url));
+const ROOT = join(HERE, '..');
 const PI = Math.PI;
+
+// Self-contained: spawn a dedicated Vite on a strict port unless URL is overridden.
+// `?autoplay` boots the client straight into a match (offline fallback here â€” no
+// game-server is running), bypassing the Phase-4 menu.
+const PORT = Number(process.env.VITE_PORT || 5174);
+let vite = null;
+if (!process.env.URL) {
+  vite = spawn('npx', ['vite', 'apps/client', '--port', String(PORT), '--strictPort'], {
+    cwd: ROOT,
+    env: process.env,
+    stdio: 'ignore',
+  });
+}
+const URL = process.env.URL || `http://localhost:${PORT}/?autoplay`;
+const killVite = () => { try { vite?.kill('SIGKILL'); } catch { /* ignore */ } };
+process.on('exit', killVite);
+process.on('SIGINT', () => { killVite(); process.exit(1); });
 const results = [];
 const pass = (id, ok, detail) => { results.push({ id, ok, kind: 'hard' }); console.log(`${ok ? 'PASS' : 'FAIL'}  ${id.padEnd(7)} ${detail}`); };
 const env = (id, detail) => { results.push({ id, ok: true, kind: 'env' }); console.log(`ENV   ${id.padEnd(7)} ${detail}`); };
@@ -30,7 +51,15 @@ const consoleErrors = [], pageErrors = [];
 page.on('console', (m) => { if (m.type() === 'error') consoleErrors.push(m.text()); });
 page.on('pageerror', (e) => pageErrors.push(String(e)));
 
-await page.goto(URL, { waitUntil: 'load' });
+// Retry goto until Vite is serving (it may still be starting up).
+for (let i = 0; i < 40; i++) {
+  try {
+    await page.goto(URL, { waitUntil: 'load' });
+    break;
+  } catch {
+    await sleep(500);
+  }
+}
 await page.waitForFunction(() => window.__NITRO__?.ready === true, { timeout: 15000 });
 await sleep(600);
 
@@ -112,6 +141,7 @@ else env('PH-1', `~${fps.toFixed(0)} FPS under headless SwiftShader (software) â
 
 await page.screenshot({ path: process.env.SHOT || '/tmp/nitro-shot.png' });
 await browser.close();
+killVite();
 
 const hard = results.filter((r) => r.kind === 'hard');
 const failed = hard.filter((r) => !r.ok);

@@ -29,6 +29,8 @@ export enum WeaponType {
   BOOST = 'boost',
   EMP = 'emp',
   LASER = 'laser',
+  /** Gravity-well launcher: the orb collapses into a vortex that drags karts in. */
+  SINGULARITY = 'singularity',
 }
 
 export interface PlayerState {
@@ -68,6 +70,14 @@ export interface GameSnapshot {
   pickups: PickupState[];
 }
 
+/** Server-authoritative match lifecycle phase (broadcast in MatchState). */
+export enum MatchPhase {
+  WAITING = 0, // filling the lobby
+  COUNTDOWN = 1, // enough players — freeze + count down
+  PLAYING = 2, // live combat
+  ENDED = 3, // results screen
+}
+
 export enum MessageType {
   // Client -> Server
   JOIN = 'join',
@@ -105,11 +115,73 @@ export interface PickupSpawn {
   z: number;
 }
 
+/**
+ * An environmental hazard volume (Phase 5). Rendered by the client as a
+ * danger-tinted region and built as a Rapier SENSOR on the server, which applies
+ * the effect authoritatively to any kart inside it:
+ *   - `dot`  — damage-over-time at `dps` HP/second (lava, danger zone)
+ *   - `kill` — instant elimination on contact (water, the void off a platform)
+ */
+export interface MapHazard {
+  kind: 'dot' | 'kill';
+  position: [number, number, number];
+  size: [number, number, number];
+  /** HP/second for `dot` hazards (ignored for `kill`). */
+  dps?: number;
+}
+
+/**
+ * Decorative scenery (visual-beauty pass). Placed on the ground at (x, z).
+ * SOLID kinds (tree/pine/palm/rock/crystal/pillar) get a small shared cylinder
+ * collider so the server and client agree that you can't drive through a tree
+ * trunk; soft kinds (lamp/bush) are forgiving drive-through dressing. Visuals
+ * live entirely in the client's ArenaLoader.
+ */
+export type DecorKind =
+  | 'tree'
+  | 'pine'
+  | 'palm'
+  | 'rock'
+  | 'crystal'
+  | 'lamp'
+  | 'bush'
+  | 'pillar';
+
+export interface MapDecor {
+  kind: DecorKind;
+  position: [number, number]; // x, z — y always sits on the ground
+  /** Uniform scale multiplier (default 1). Also scales the collider. */
+  scale?: number;
+}
+
+/**
+ * Optional per-map look, as CSS hex strings ("#1e2836") straight from the map
+ * JSON. Purely cosmetic — only the client reads it (arena materials, sky/fog,
+ * menu minimap previews); missing fields fall back to the classic palette.
+ */
+export interface MapTheme {
+  sky?: string;
+  ground?: string;
+  grid?: string;
+  wall?: string;
+  obstacle?: string;
+  ramp?: string;
+  /** Highlight color for pickup markers / UI flourishes. */
+  accent?: string;
+}
+
 export interface ArenaMap {
   name: string;
+  /** One-line flavor/strategy blurb for the map picker. */
+  description?: string;
   size: [number, number];
+  theme?: MapTheme;
   spawnPoints: SpawnPoint[];
   walls: MapBox[];
   obstacles: MapBox[];
   pickupSpawns: PickupSpawn[];
+  /** Optional environmental hazards (Phase 5); absent on the Phase-1 arena. */
+  hazards?: MapHazard[];
+  /** Optional scenery (trees, rocks, lamps…). Solid kinds collide — see MapDecor. */
+  decor?: MapDecor[];
 }

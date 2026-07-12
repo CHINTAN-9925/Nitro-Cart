@@ -10,10 +10,16 @@
     "dev": "turbo run dev",
     "build": "turbo run build",
     "lint": "turbo run lint",
-    "typecheck": "turbo run typecheck"
+    "typecheck": "turbo run typecheck",
+    "eval:p1": "node scripts/eval-harness.mjs",
+    "eval:p2": "tsx scripts/eval-harness-p2.ts",
+    "eval:p3": "tsx scripts/eval-p3-full.ts",
+    "eval:p4": "tsx scripts/eval-p4-full.ts",
+    "eval:p5": "tsx scripts/eval-p5-full.ts"
   },
   "devDependencies": {
     "playwright": "^1.61.1",
+    "tsx": "^4.19.2",
     "turbo": "^2.3.3",
     "typescript": "^5.7.2"
   },

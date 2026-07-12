@@ -1,11 +1,28 @@
 import { createStore } from 'zustand/vanilla';
-import type { WeaponType } from '@nitro-clash/shared';
-import { MATCH_DURATION_S } from '@nitro-clash/shared';
+import type { WeaponType, MatchResultEntry, ObjectiveState } from '@nitro-clash/shared';
+import { MATCH_DURATION_S, MatchPhase } from '@nitro-clash/shared';
 
 export interface KillFeedEntry {
   id: number;
-  text: string;
+  killer: string;
+  victim: string;
+  /** Killing-blow weapon (null = environment — "the arena"). */
+  weapon: WeaponType | null;
   own: boolean;
+}
+
+export interface ScoreRow {
+  netId: number;
+  name: string;
+  kills: number;
+  deaths: number;
+  score: number;
+  isLocal: boolean;
+}
+
+export interface DeathState {
+  active: boolean;
+  killerName: string;
 }
 
 export interface GameUIState {
@@ -16,7 +33,15 @@ export interface GameUIState {
   ammo: number;
   score: number;
   kills: KillFeedEntry[];
-  matchTime: number; // seconds remaining
+  matchTime: number; // seconds remaining (drives the HUD timer)
+
+  // Phase 3 combat/lifecycle UI.
+  matchPhase: MatchPhase;
+  scoreboard: ScoreRow[];
+  results: MatchResultEntry[] | null; // populated at match end
+  death: DeathState;
+  /** Mode-specific objective state (Phase 5): team scores, flags, hill, safe-zone. */
+  objective: ObjectiveState | null;
 
   setSpeed: (s: number) => void;
   setFps: (f: number) => void;
@@ -24,7 +49,12 @@ export interface GameUIState {
   setWeapon: (w: WeaponType | null, ammo: number) => void;
   setScore: (s: number) => void;
   setMatchTime: (t: number) => void;
-  addKill: (text: string, own: boolean) => void;
+  addKill: (killer: string, victim: string, weapon: WeaponType | null, own: boolean) => void;
+  setMatchPhase: (p: MatchPhase) => void;
+  setScoreboard: (rows: ScoreRow[]) => void;
+  setResults: (r: MatchResultEntry[] | null) => void;
+  setDeath: (active: boolean, killerName?: string) => void;
+  setObjective: (o: ObjectiveState | null) => void;
 }
 
 /**
@@ -41,14 +71,30 @@ export const gameStore = createStore<GameUIState>((set) => ({
   kills: [],
   matchTime: MATCH_DURATION_S,
 
+  matchPhase: MatchPhase.WAITING,
+  scoreboard: [],
+  results: null,
+  death: { active: false, killerName: '' },
+  objective: null,
+
   setSpeed: (speed) => set({ speed }),
   setFps: (fps) => set({ fps }),
   setHealth: (health) => set({ health }),
   setWeapon: (weapon, ammo) => set({ weapon, ammo }),
   setScore: (score) => set({ score }),
   setMatchTime: (matchTime) => set({ matchTime }),
-  addKill: (text, own) =>
+  addKill: (killer, victim, weapon, own) =>
     set((state) => ({
-      kills: [...state.kills, { id: Date.now() + Math.random(), text, own }].slice(-5),
+      kills: [...state.kills, { id: Date.now() + Math.random(), killer, victim, weapon, own }].slice(-5),
     })),
+  setMatchPhase: (matchPhase) => set({ matchPhase }),
+  setScoreboard: (scoreboard) => set({ scoreboard }),
+  setResults: (results) => set({ results }),
+  setDeath: (active, killerName = '') => set({ death: { active, killerName } }),
+  setObjective: (objective) => set({ objective }),
 }));
+
+/** Placeholder display name until accounts land in Phase 4. */
+export function playerName(netId: number): string {
+  return `P${netId}`;
+}

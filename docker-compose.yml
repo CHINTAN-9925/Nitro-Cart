@@ -1,0 +1,33 @@
+# Local dev + eval infrastructure for the Phase 4 backend.
+# `docker compose up -d postgres redis` gives the api-server a real PostgreSQL 16
+# and Redis 7 to run against; the eval harness (scripts/eval-p4-full.ts) boots and
+# tears these down automatically. Healthchecks let the harness wait deterministically.
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: nitroclash
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: devpass
+    ports:
+      - '5432:5432'
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U postgres -d nitroclash']
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  redis:
+    image: redis:7-alpine
+    ports:
+      - '6379:6379'
+    healthcheck:
+      test: ['CMD', 'redis-cli', 'ping']
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+volumes:
+  pgdata:

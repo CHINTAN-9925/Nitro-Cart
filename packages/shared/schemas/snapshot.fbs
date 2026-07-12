@@ -1,0 +1,141 @@
+// Nitro Clash wire protocol — schema of record.
+//
+// The runtime codec lives in `packages/shared/src/protocol.ts` (a hand-written
+// DataView implementation of exactly this shape, because the toolchain has no
+// `flatc`). If `flatc` becomes available, regenerate bindings with:
+//   flatc --ts -o packages/shared/src/generated/ packages/shared/schemas/snapshot.fbs
+// and keep protocol.ts byte-compatible with the generated layout.
+
+namespace NitroClash;
+
+struct Vec3 {
+  x: float;
+  y: float;
+  z: float;
+}
+
+// Player identity on the wire is a 1-byte netId (assigned at join, resolved to
+// the UUID via PlayerJoined). Rotation is a single yaw float — pitch/roll are
+// locked, so a full quaternion would waste 12 bytes/player.
+//
+// NOTE: the runtime codec (protocol.ts) further QUANTIZES position/velocity/yaw
+// to int16 fixed-point on the wire (26 bytes/player, ~0.004m precision) to hold
+// the ≤5 KB/s budget at 20 Hz × 8 players. These floats are the logical shape.
+table PlayerState {
+  net_id: ubyte;
+  position: Vec3;
+  yaw: float;
+  velocity: Vec3;
+  health: ubyte;
+  weapon: ubyte;       // 255 = none; else index into protocol.ts WEAPON_ORDER
+                       // (0 missile, 1 machine_gun, 2 mine, 3 shield, 4 boost,
+                       //  5 emp, 6 laser, 7 singularity — append-only)
+  ammo: ubyte;
+  score: ushort;
+  deaths: ushort;
+  last_input_seq: uint;
+  status: ubyte;       // Phase 3: STATUS_* bits (shielded/boosting/stunned/dead)
+}
+
+// Phase 3: server-owned projectiles in flight (missiles). Rendered from
+// authority only — clients never simulate their own.
+// Position-only on the wire (10 B); the client interpolates between snapshots.
+// Dropping velocity keeps heavy 8-player projectile combat within budget.
+table Projectile {
+  id: ushort;
+  owner_net_id: ubyte;
+  type: ubyte;
+  position: Vec3;
+}
+
+// Phase 3: weapon crate state. Position is derived client-side from the map's
+// pickupSpawns (id == index), so only id/active/weapon ride the wire.
+table Pickup {
+  id: ubyte;
+  active: bool;
+  weapon: ubyte;       // 255 = none
+}
+
+table GameSnapshot {
+  tick: uint;
+  timestamp: double;
+  players: [PlayerState];
+  projectiles: [Projectile];
+  pickups: [Pickup];
+}
+
+// ---- Phase 3 combat event frames (server -> client). Continuous state stays
+// in GameSnapshot; these carry one-off moments. ----
+
+table HitConfirm {
+  victim_net_id: ubyte;
+  damage: ubyte;
+  dir_x: float;        // knockback/impact direction (unit, XZ)
+  dir_z: float;
+}
+
+table ShotFired {
+  shooter_net_id: ubyte;
+  did_hit: bool;
+  origin: Vec3;
+  end: Vec3;
+}
+
+table Death {
+  victim_net_id: ubyte;
+  killer_net_id: ubyte;  // 255 = none (environment/self)
+  killer_score: ushort;
+  weapon: ubyte;         // killing-blow weapon (WEAPON_ORDER index; 255 = none)
+}
+
+table Respawn {
+  net_id: ubyte;
+  position: Vec3;
+  yaw: float;
+}
+
+table PickupCollected {
+  pickup_id: ubyte;
+  net_id: ubyte;
+  weapon: ubyte;
+}
+
+table MatchState {
+  phase: ubyte;        // 0 WAITING, 1 COUNTDOWN, 2 PLAYING, 3 ENDED
+  clock_ms: uint;      // ms remaining in the current phase
+}
+
+table MatchResultEntry {
+  net_id: ubyte;
+  score: short;
+  kills: short;
+  deaths: short;
+}
+
+table MatchEnd {
+  results: [MatchResultEntry];
+}
+
+table PlayerInputMsg {
+  seq: uint;
+  throttle: float;
+  steering: float;
+  aim_angle: float;
+  brake: bool;
+  fire: bool;
+}
+
+table PlayerJoined {
+  net_id: ubyte;
+  is_you: bool;
+  spawn: Vec3;
+  yaw: float;
+  map_idx: ubyte;      // index into MAP_IDS — the arena this room simulates
+  id: string;          // UUID
+}
+
+table PlayerLeft {
+  net_id: ubyte;
+}
+
+root_type GameSnapshot;

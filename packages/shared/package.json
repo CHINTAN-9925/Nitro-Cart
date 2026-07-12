@@ -12,5 +12,8 @@
     "build": "tsc -p tsconfig.json --noEmit",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "lint": "echo \"(shared) no lint configured\""
+  },
+  "dependencies": {
+    "@dimforge/rapier3d-compat": "^0.14.0"
   }
 }
