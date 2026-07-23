@@ -33,6 +33,8 @@ export enum MsgTag {
   // Phase 5: mode-specific objective state (team scores, flags, hill, safe-zone),
   // broadcast alongside the Snapshot at the snapshot rate.
   Objective = 12,
+  // Loops update: a Nitro Nova ultimate detonated (one-off FX moment).
+  Nova = 13,
 }
 
 // Per-player status bits (WirePlayer.status), so the HUD + remote FX can reflect
@@ -41,15 +43,27 @@ export const STATUS_SHIELDED = 1 << 0;
 export const STATUS_BOOSTING = 1 << 1;
 export const STATUS_STUNNED = 1 << 2;
 export const STATUS_DEAD = 1 << 3;
+// Bits 4–5: killstreak heat tier (0–3). Client predicts the heat speed bonus
+// from these, so they must ride every snapshot like the boost bit does.
+export const STATUS_HEAT_SHIFT = 4;
+export const STATUS_HEAT_MASK = 0b11 << STATUS_HEAT_SHIFT;
+/** Style meter is full — the ultimate is armed. */
+export const STATUS_NOVA_READY = 1 << 6;
+
+/** Heat tier (0–3) packed in a status byte. */
+export function heatFromStatus(status: number): number {
+  return (status & STATUS_HEAT_MASK) >> STATUS_HEAT_SHIFT;
+}
 
 // Input flag bits.
 const FLAG_BRAKE = 1 << 0;
 const FLAG_FIRE = 1 << 1;
+const FLAG_ULT = 1 << 2;
 
 // Fixed byte sizes.
 const INPUT_BYTES = 18;
 const SNAPSHOT_HEADER_BYTES = 14; // tag(1) + tick(4) + timestamp(8) + count(1)
-const PLAYER_BYTES = 28; // quantized (P2:26; +1 status P3; +1 team P5)
+const PLAYER_BYTES = 29; // quantized (P2:26; +1 status P3; +1 team P5; +1 style)
 const PROJECTILE_BYTES = 10; // id(2)+owner(1)+type(1)+pos(6) — position-only; the
 // client interpolates between snapshots (dropping velocity keeps 8-player combat
 // with many projectiles/mines inside the ≤5 KB/s bandwidth budget).
@@ -73,6 +87,8 @@ const WEAPON_ORDER: WeaponType[] = [
   WeaponType.EMP,
   WeaponType.LASER,
   WeaponType.SINGULARITY,
+  WeaponType.NOVA,
+  WeaponType.BOMB,
 ];
 
 export interface WirePlayer {
@@ -90,6 +106,8 @@ export interface WirePlayer {
   status?: number;
   /** Team id (0=none/FFA, 1=red, 2=blue). Optional for pre-P5 callers. */
   team?: number;
+  /** Style meter 0–100 (ultimate charge). Optional for pre-loop callers. */
+  style?: number;
 }
 
 export interface WireProjectile {
@@ -201,6 +219,7 @@ export function encodeInput(input: PlayerInput): ArrayBuffer {
   let flags = 0;
   if (input.brake) flags |= FLAG_BRAKE;
   if (input.fire) flags |= FLAG_FIRE;
+  if (input.ult) flags |= FLAG_ULT;
   dv.setUint8(17, flags);
   return buf;
 }
@@ -216,6 +235,7 @@ export function decodeInput(buf: ArrayBuffer): PlayerInput {
     aimAngle: dv.getFloat32(13, true),
     brake: (flags & FLAG_BRAKE) !== 0,
     fire: (flags & FLAG_FIRE) !== 0,
+    ult: (flags & FLAG_ULT) !== 0,
   };
 }
 
@@ -256,6 +276,7 @@ export function encodeSnapshot(snap: WireSnapshot): ArrayBuffer {
     dv.setUint32(o + 22, p.lastInputSeq >>> 0, true);
     dv.setUint8(o + 26, (p.status ?? 0) & 0xff);
     dv.setUint8(o + 27, (p.team ?? 0) & 0xff);
+    dv.setUint8(o + 28, clampByte(p.style ?? 0));
     o += PLAYER_BYTES;
   }
 
@@ -313,6 +334,7 @@ export function decodeSnapshot(buf: ArrayBuffer): WireSnapshot {
       lastInputSeq: dv.getUint32(o + 22, true),
       status: dv.getUint8(o + 26),
       team: dv.getUint8(o + 27),
+      style: dv.getUint8(o + 28),
     });
     o += PLAYER_BYTES;
   }
@@ -561,6 +583,35 @@ export function decodeMatchEnd(buf: ArrayBuffer): MatchEndMsg {
   return { results };
 }
 
+// ---- NOVA (server -> client): an ultimate detonated ----
+
+export interface NovaMsg {
+  netId: number; // who unleashed it
+  position: Vec3; // blast centre (x/z meaningful)
+}
+
+export function encodeNova(m: NovaMsg): ArrayBuffer {
+  const dv = new DataView(new ArrayBuffer(8));
+  dv.setUint8(0, MsgTag.Nova);
+  dv.setUint8(1, m.netId);
+  dv.setInt16(2, q(m.position.x, POS_SCALE), true);
+  dv.setInt16(4, q(m.position.y, POS_SCALE), true);
+  dv.setInt16(6, q(m.position.z, POS_SCALE), true);
+  return dv.buffer;
+}
+
+export function decodeNova(buf: ArrayBuffer): NovaMsg {
+  const dv = new DataView(buf);
+  return {
+    netId: dv.getUint8(1),
+    position: {
+      x: dv.getInt16(2, true) / POS_SCALE,
+      y: dv.getInt16(4, true) / POS_SCALE,
+      z: dv.getInt16(6, true) / POS_SCALE,
+    },
+  };
+}
+
 // ---- OBJECTIVE (server -> client, Phase 5) ----
 
 /** One CTF flag's live state. */
@@ -582,10 +633,12 @@ export interface ObjectiveState {
   hill?: { position: Vec3; radius: number; controller: number };
   /** Battle-royale safe-zone radius (units). */
   safeRadius?: number;
+  /** Timebomb: who carries it (255 = unarmed) + fuse left (0 while unarmed). */
+  bomb?: { carrierNetId: number; fuseRemainingMs: number };
 }
 
 // Byte index of each mode on the wire. Append-only to stay backward compatible.
-const MODE_ORDER: GameModeId[] = ['ffa', 'tdm', 'ctf', 'koth', 'br'];
+const MODE_ORDER: GameModeId[] = ['ffa', 'tdm', 'ctf', 'koth', 'br', 'bomb'];
 const RADIUS_SCALE = 256;
 
 export function encodeObjective(o: ObjectiveState): ArrayBuffer {
@@ -603,6 +656,9 @@ export function encodeObjective(o: ObjectiveState): ArrayBuffer {
       break;
     case 'br':
       size += 2;
+      break;
+    case 'bomb':
+      size += 3;
       break;
     case 'ffa':
       break;
@@ -639,6 +695,11 @@ export function encodeObjective(o: ObjectiveState): ArrayBuffer {
   if (o.mode === 'br') {
     dv.setInt16(p, q(o.safeRadius ?? 0, RADIUS_SCALE), true);
     p += 2;
+  }
+  if (o.mode === 'bomb') {
+    dv.setUint8(p, o.bomb?.carrierNetId ?? 255);
+    dv.setUint16(p + 1, Math.max(0, Math.min(0xffff, Math.round(o.bomb?.fuseRemainingMs ?? 0))), true);
+    p += 3;
   }
   return dv.buffer;
 }
@@ -679,6 +740,10 @@ export function decodeObjective(buf: ArrayBuffer): ObjectiveState {
   if (mode === 'br') {
     out.safeRadius = dv.getInt16(p, true) / RADIUS_SCALE;
     p += 2;
+  }
+  if (mode === 'bomb') {
+    out.bomb = { carrierNetId: dv.getUint8(p), fuseRemainingMs: dv.getUint16(p + 1, true) };
+    p += 3;
   }
   return out;
 }

@@ -3,6 +3,7 @@ import { mountHUD } from './ui/HUD';
 import { MainMenu, type EnterMatchOptions } from './ui/menu/Menu';
 import { api } from './net/ApiClient';
 import { partyWsUrl } from './net/PartyClient';
+import { WS_URL } from './net/endpoints';
 
 interface NitroDebug {
   ready: boolean;
@@ -50,7 +51,7 @@ async function bootstrap(): Promise<void> {
   // offline driving. Online, the server announces its map in the join handshake.
   const params = new URLSearchParams(location.search);
   if (params.has('autoplay')) {
-    const base = params.get('ws') ?? (import.meta.env.VITE_WS_URL ?? 'ws://localhost:3001');
+    const base = params.get('ws') ?? WS_URL;
     const map = params.get('map') ?? undefined;
     const party = params.get('party')?.toUpperCase();
     await enterMatch({ wsUrl: party ? partyWsUrl(party, base) : base, map, partyCode: party });

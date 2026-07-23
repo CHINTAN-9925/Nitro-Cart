@@ -6,12 +6,13 @@ import {
   STATUS_SHIELDED,
   applyKartInput,
   createKartBody,
+  heatFromStatus,
   type KartMod,
   type PlayerInput,
   type Vec3,
 } from '@nitro-clash/shared';
 import { createKartMesh, spinWheels, steerFrontWheels, type KartMesh } from './kartMesh';
-import { makeShieldSphere } from '../effects/statusFx';
+import { makeHeatFlames, makeShieldSphere, setHeatFlames } from '../effects/statusFx';
 
 const K = KART_PHYSICS;
 
@@ -32,6 +33,7 @@ export class Kart {
   private readonly chassis: THREE.Group;
   private readonly kartMesh: KartMesh;
   private readonly shield: THREE.Mesh;
+  private readonly heatFlames: THREE.Group;
   private visualRoll = 0;
   private recoil = 0;
   private lastSteering = 0;
@@ -43,7 +45,8 @@ export class Kart {
     this.chassis = this.kartMesh.chassis;
     this.shield = makeShieldSphere();
     this.shield.visible = false;
-    this.mesh.add(this.shield);
+    this.heatFlames = makeHeatFlames();
+    this.mesh.add(this.shield, this.heatFlames);
     scene.add(this.mesh);
   }
 
@@ -78,6 +81,7 @@ export class Kart {
   /** Reflect authoritative combat status on the local kart visuals. */
   setStatus(status: number): void {
     this.shield.visible = (status & STATUS_SHIELDED) !== 0;
+    setHeatFlames(this.heatFlames, heatFromStatus(status));
     const boosting = (status & STATUS_BOOSTING) !== 0;
     this.chassis.traverse((o) => {
       // Skip decorative always-on glow (headlights, exhaust tips).

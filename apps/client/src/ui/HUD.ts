@@ -8,6 +8,7 @@ import { createObjectiveBanner } from './ObjectiveBanner';
 import { createScoreboard } from './Scoreboard';
 import { createDeathScreen } from './DeathScreen';
 import { createMatchOverlay } from './MatchOverlay';
+import { createStyleMeter } from './StyleMeter';
 
 export interface HUDOptions {
   /** Local player's wire id, resolved lazily (assigned after the join handshake). */
@@ -28,6 +29,7 @@ export function mountHUD(root: HTMLElement, opts: HUDOptions): void {
     createKillFeed(),
     createSpeedMeter(),
     createWeaponSlot(),
+    createStyleMeter(),
     createCrosshair(),
     createScoreboard(),
     createDeathScreen(),

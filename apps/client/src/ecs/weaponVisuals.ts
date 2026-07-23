@@ -15,6 +15,8 @@ export const WEAPON_COLORS: Record<WeaponType, number> = {
   [WeaponType.EMP]: 0x7788ff,
   [WeaponType.LASER]: 0xff44cc,
   [WeaponType.SINGULARITY]: 0xa970ff,
+  [WeaponType.NOVA]: 0x7df9ff, // the ultimate — electric white-cyan
+  [WeaponType.BOMB]: 0xff5522, // Timebomb — fuse-orange
 };
 
 function std(color: number, emissiveIntensity = 0.9, opts: Partial<THREE.MeshStandardMaterialParameters> = {}) {
@@ -122,6 +124,22 @@ export function buildWeaponIcon(weapon: WeaponType): THREE.Group {
       put(g, new THREE.BoxGeometry(0.2, 0.2, 0.2), dark(), -0.2, 0, 0);
       const beam = put(g, new THREE.CylinderGeometry(0.035, 0.035, 0.55, 6), std(c, 1.4), 0.15, 0, 0);
       beam.rotation.z = Math.PI / 2;
+      break;
+    }
+    case WeaponType.NOVA: {
+      // Never offered by crates (it's earned via the style meter), but kept so
+      // the icon set stays total: a bright core inside a blast ring.
+      put(g, new THREE.SphereGeometry(0.14, 10, 8), std(0xffffff, 1.5));
+      const ring = put(g, new THREE.TorusGeometry(0.32, 0.04, 8, 26), std(c, 1.3));
+      ring.rotation.x = Math.PI / 2;
+      break;
+    }
+    case WeaponType.BOMB: {
+      // Never in crates (mode-owned), kept so the icon set stays total: a round
+      // black bomb with a stubby fuse.
+      put(g, new THREE.SphereGeometry(0.22, 12, 10), std(0x16161c, 0.6, { emissive: 0x0 }));
+      const fuse = put(g, new THREE.CylinderGeometry(0.03, 0.03, 0.16, 6), std(c, 1.4));
+      fuse.position.y = 0.28;
       break;
     }
     case WeaponType.SINGULARITY: {

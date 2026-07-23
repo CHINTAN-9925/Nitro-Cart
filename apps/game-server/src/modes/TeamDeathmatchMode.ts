@@ -52,7 +52,8 @@ export class TeamDeathmatchMode implements GameMode {
   onKill(_ctx: ModeContext, killer: ServerPlayer | null, victim: ServerPlayer): void {
     if (!killer) return;
     killer.kills += 1;
-    killer.score = killer.kills;
+    // Fold in loop bonuses (heat bounty / revenge) so they survive later kills.
+    killer.score = killer.kills + killer.bonusScore;
     // Only credit the team when the kill was cross-team (guard team-kills).
     if (killer.team !== victim.team && killer.team !== 0) {
       this.teamScores[killer.team - 1] += 1;

@@ -5,7 +5,7 @@
  * derived from the ws URL.
  */
 
-const WS_BASE: string = import.meta.env.VITE_WS_URL ?? 'ws://localhost:3001';
+import { WS_URL as WS_BASE } from './endpoints';
 
 export interface PartyInfo {
   code: string;

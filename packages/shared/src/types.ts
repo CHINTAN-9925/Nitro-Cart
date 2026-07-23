@@ -18,6 +18,8 @@ export interface PlayerInput {
   steering: number; // -1 to 1
   brake: boolean;
   fire: boolean;
+  /** Unleash the style-meter ultimate (optional so pre-loop callers type-check). */
+  ult?: boolean;
   aimAngle: number; // Radians, world-space
 }
 
@@ -31,6 +33,10 @@ export enum WeaponType {
   LASER = 'laser',
   /** Gravity-well launcher: the orb collapses into a vortex that drags karts in. */
   SINGULARITY = 'singularity',
+  /** The style-meter ultimate shockwave. Never in crates — earned, not found. */
+  NOVA = 'nova',
+  /** The Timebomb mode's bomb. Never in crates — kill-feed attribution only. */
+  BOMB = 'bomb',
 }
 
 export interface PlayerState {

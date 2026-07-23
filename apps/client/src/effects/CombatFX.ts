@@ -83,6 +83,38 @@ export class CombatFX {
     this.items.push({ obj: ring, material: ringMat, life: 0.2, ttl: 0.2, grow: 10 });
   }
 
+  /**
+   * Nitro Nova shockwave: an expanding ground ring + a bright core flash. Big
+   * and unmistakable — an ultimate should read across the whole arena.
+   */
+  spawnNovaRing(pos: Vec3): void {
+    const ringMat = new THREE.MeshBasicMaterial({
+      color: 0x7df9ff,
+      transparent: true,
+      opacity: 0.9,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+    const ring = new THREE.Mesh(new THREE.TorusGeometry(0.8, 0.22, 10, 40), ringMat);
+    ring.rotation.x = Math.PI / 2;
+    ring.position.set(pos.x, 0.4, pos.z);
+    this.scene.add(ring);
+    this.items.push({ obj: ring, material: ringMat, life: 0.55, ttl: 0.55, grow: 22 });
+
+    const coreMat = new THREE.MeshBasicMaterial({
+      color: 0xffffff,
+      transparent: true,
+      opacity: 0.95,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const core = new THREE.Mesh(new THREE.SphereGeometry(0.6, 16, 16), coreMat);
+    core.position.set(pos.x, pos.y, pos.z);
+    this.scene.add(core);
+    this.items.push({ obj: core, material: coreMat, life: 0.3, ttl: 0.3, grow: 9 });
+  }
+
   /** Small additive exhaust puff (missile trail). Cheap: shared-size sphere. */
   spawnPuff(pos: Vec3, color = 0xff9a44): void {
     const mat = new THREE.MeshBasicMaterial({

@@ -2,6 +2,7 @@ export * from './constants';
 export * from './types';
 export * from './vehicle';
 export * from './weapons';
+export * from './loops';
 export * from './kartPhysics';
 export * from './targeting';
 export * from './maps';

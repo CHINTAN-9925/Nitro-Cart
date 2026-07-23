@@ -44,6 +44,13 @@ function describe(o: ObjectiveState | null): string | null {
     }
     case 'br':
       return `SAFE ZONE — ${Math.round(o.safeRadius ?? 0)}m`;
+    case 'bomb': {
+      const b = o.bomb;
+      if (!b || b.carrierNetId === 255) return '💣 ARMING…';
+      const s = Math.ceil(b.fuseRemainingMs / 1000);
+      const urgent = b.fuseRemainingMs <= 5000;
+      return `💣 P${b.carrierNetId} — <span style="color:${urgent ? '#ff4433' : '#ffd24a'}">${s}s</span>`;
+    }
     default:
       return null;
   }

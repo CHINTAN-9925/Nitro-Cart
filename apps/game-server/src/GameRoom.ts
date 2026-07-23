@@ -3,15 +3,21 @@ import RAPIER from '@dimforge/rapier3d-compat';
 import type { WebSocket } from 'ws';
 import {
   COMBAT,
+  HEAT,
   KART_PHYSICS,
   MAX_PLAYERS,
   MAX_PROJECTILES,
   MatchPhase,
+  NOVA,
   RESPAWN_MS,
+  REVENGE_BONUS,
   SIM_DT,
+  STYLE,
   SNAPSHOT_EVERY_TICKS,
   STATUS_BOOSTING,
   STATUS_DEAD,
+  STATUS_HEAT_SHIFT,
+  STATUS_NOVA_READY,
   STATUS_SHIELDED,
   STATUS_STUNNED,
   WEAPON_STATS,
@@ -24,6 +30,7 @@ import {
   encodeHitConfirm,
   encodeMatchEnd,
   encodeMatchState,
+  encodeNova,
   encodeObjective,
   encodePickupCollected,
   encodePlayerJoined,
@@ -34,6 +41,7 @@ import {
   directionTo,
   forwardFromRotation,
   getMap,
+  heatTier,
   MAP_IDS,
   hazardAt,
   isGameModeId,
@@ -119,6 +127,8 @@ export class GameRoom {
   private readonly freeNetIds: number[];
   private joinCounter = 0;
   private tickCount = 0;
+  /** Last 1 Hz match-clock rebroadcast (clients freeze their HUD timer otherwise). */
+  private lastClockSyncAt = 0;
   private nextEntityId = 1;
   private lastSnapshotBytes = 0;
   /** Wall-clock epoch the PLAYING phase began (drives mode elapsed time). */
@@ -159,7 +169,7 @@ export class GameRoom {
       },
       matchElapsedMs: (now) => (this.playingStartAt === 0 ? 0 : Math.max(0, now - this.playingStartAt)),
       damage: (victim, amount, now) => this.applyEnvironmentalDamage(victim, amount, now),
-      eliminate: (victim, now) => this.handleDeath(victim, null, now),
+      eliminate: (victim, now, weapon) => this.handleDeath(victim, null, now, weapon ?? null),
     };
   }
 
@@ -235,6 +245,7 @@ export class GameRoom {
       ammo: 0,
       score: 0,
       kills: 0,
+      bonusScore: 0,
       deaths: 0,
       team: 0,
       dead: false,
@@ -246,6 +257,11 @@ export class GameRoom {
       boostExpiry: 0,
       disabledUntil: 0,
       ramCooldown: new Map(),
+      streak: 0,
+      lastKilledBy: null,
+      style: 0,
+      airborneSince: 0,
+      ultPressed: false,
       dbgStarvedTicks: 0,
       dbgFreshTicks: 0,
     };
@@ -343,6 +359,12 @@ export class GameRoom {
     if (transition.changed) {
       if (this.match.phase === MatchPhase.PLAYING) this.playingStartAt = now;
       this.broadcast(encodeMatchState({ phase: this.match.phase, clockMs: this.match.clockMs(now) }));
+      this.lastClockSyncAt = now;
+    } else if (now - this.lastClockSyncAt >= 1000) {
+      // Clients only learn the match clock from MatchState frames (the HUD
+      // timer has no local countdown online) — keep it ticking at 1 Hz.
+      this.broadcast(encodeMatchState({ phase: this.match.phase, clockMs: this.match.clockMs(now) }));
+      this.lastClockSyncAt = now;
     }
 
     const playing = this.match.isPlaying;
@@ -371,7 +393,9 @@ export class GameRoom {
       if (input) {
         applyKartInput(player.body, input, SIM_DT, this.modFor(player, now));
         this.handleFire(player, input, now);
+        this.handleUlt(player, input, now);
       }
+      this.trackAirtime(player, now);
       // Practice bots never take crates — they'd starve the human of weapons.
       const grant = player.isBot ? null : this.pickups.collectFor(player, now);
       if (grant) {
@@ -442,10 +466,14 @@ export class GameRoom {
     if (victim.health <= 0) this.handleDeath(victim, null, now);
   }
 
-  /** Movement modifier for the shared step (boost speed, stun/knockback coast). */
+  /** Movement modifier for the shared step (boost speed, heat bonus, stun coast).
+   *  The client mirrors this exactly from the snapshot status bits
+   *  (Engine.localMod), so heat speed stays reconcilable like boost. */
   private modFor(player: ServerPlayer, now: number): KartMod {
+    const boost = now < player.boostExpiry ? KART_PHYSICS.boostMultiplier : 1;
+    const heat = 1 + heatTier(player.streak) * HEAT.speedBonusPerTier;
     return {
-      speedMultiplier: now < player.boostExpiry ? KART_PHYSICS.boostMultiplier : 1,
+      speedMultiplier: boost * heat,
       disabled: now < player.disabledUntil,
     };
   }
@@ -719,6 +747,65 @@ export class GameRoom {
     this.consumeAmmo(player, 1);
   }
 
+  // ---- In-match loops: style meter + Nitro Nova ----
+
+  /** Award style, clamped to the meter cap. */
+  private gainStyle(player: ServerPlayer, amount: number): void {
+    player.style = Math.min(STYLE.max, player.style + amount);
+  }
+
+  /**
+   * Airtime style: hangtime ≥ airtimeMinMs pays out on landing. A simple
+   * height threshold — riding up a ramp counts toward the jump it launches,
+   * which is the feel we want ("get air, get style").
+   */
+  private trackAirtime(player: ServerPlayer, now: number): void {
+    if (player.dead) {
+      player.airborneSince = 0;
+      return;
+    }
+    const airborne = player.body.translation().y > 1.4;
+    if (airborne) {
+      if (player.airborneSince === 0) player.airborneSince = now;
+      return;
+    }
+    if (player.airborneSince !== 0) {
+      const airMs = now - player.airborneSince;
+      player.airborneSince = 0;
+      if (airMs >= STYLE.airtimeMinMs) {
+        this.gainStyle(player, Math.min(airMs, STYLE.airtimeCapMs) * STYLE.airtimePerMs);
+      }
+    }
+  }
+
+  /** Rising-edge ultimate: a full style meter detonates the Nitro Nova. */
+  private handleUlt(player: ServerPlayer, input: PlayerInput, now: number): void {
+    const want = input.ult === true;
+    const rising = want && !player.ultPressed;
+    player.ultPressed = want;
+    if (!rising || player.style < STYLE.max) return;
+
+    const p = player.body.translation();
+    const centre = { x: p.x, y: p.y, z: p.z };
+    // Heavy radial shove first (explode's own knockback is a light 16-impulse),
+    // then damage with NOVA attribution for the kill feed.
+    for (const victim of this.players.values()) {
+      if (victim === player || victim.dead) continue;
+      const v = victim.body.translation();
+      const dx = v.x - p.x;
+      const dz = v.z - p.z;
+      const dist = Math.hypot(dx, dz);
+      if (dist > NOVA.radius) continue;
+      const dir = dist > 0.001 ? { x: dx / dist, y: 0, z: dz / dist } : { x: 0, y: 0, z: 1 };
+      const shove = NOVA.knockback * (1 - 0.5 * (dist / NOVA.radius));
+      victim.body.applyImpulse({ x: dir.x * shove, y: 0, z: dir.z * shove }, true);
+    }
+    this.explode(centre, NOVA.radius, NOVA.damage, player.netId, now, WeaponType.NOVA);
+    // Zero AFTER the blast: its own damage must not refund the meter.
+    player.style = 0;
+    this.broadcast(encodeNova({ netId: player.netId, position: centre }));
+  }
+
   private consumeAmmo(player: ServerPlayer, n: number): void {
     player.ammo -= n;
     if (player.ammo <= 0) {
@@ -750,6 +837,8 @@ export class GameRoom {
     }
 
     victim.health -= amount;
+    // Landing damage builds the attacker's style meter toward the ultimate.
+    if (attacker && attacker !== victim) this.gainStyle(attacker, amount * STYLE.perDamage);
 
     // Knockback: push outward + briefly disable control so the shove reads.
     const kb = COMBAT.missileKnockback;
@@ -787,8 +876,29 @@ export class GameRoom {
     victim.respawnAt = this.mode.respawns() ? now + RESPAWN_MS : Number.POSITIVE_INFINITY;
     victim.body.setEnabled(false); // frozen + un-hittable until respawn
 
-    // Scoring is delegated to the mode (kills, team score, flag drop, elimination order).
+    // In-match loops FIRST: heat bounty + revenge accrue into bonusScore, and
+    // the kill-scored modes (FFA/TDM) fold that into score inside onKill below
+    // (score = kills + bonusScore). Objective-scored modes (KotH/CTF/BR) keep
+    // their score semantics clean — no combat bonuses.
     const credited = killer && killer !== victim && killer.active ? killer : null;
+    if (credited) {
+      const scoreBonuses = this.mode.id === 'ffa' || this.mode.id === 'tdm';
+      this.gainStyle(credited, STYLE.perKill);
+      const victimTier = heatTier(victim.streak); // read BEFORE the reset below
+      if (scoreBonuses && victimTier > 0) credited.bonusScore += victimTier * HEAT.bountyPerTier;
+      // Revenge: the victim was the killer's nemesis (killed them last).
+      if (credited.lastKilledBy === victim.netId) {
+        if (scoreBonuses) credited.bonusScore += REVENGE_BONUS;
+        credited.lastKilledBy = null; // grudge settled
+      }
+      credited.streak += 1;
+      victim.lastKilledBy = credited.netId;
+    }
+    victim.streak = 0;
+    victim.style = 0;
+    victim.airborneSince = 0;
+
+    // Scoring is delegated to the mode (kills, team score, flag drop, elimination order).
     this.mode.onKill(this.ctx, credited, victim);
 
     this.broadcast(
@@ -796,7 +906,9 @@ export class GameRoom {
         victimNetId: victim.netId,
         killerNetId: credited ? credited.netId : null,
         killerScore: credited ? credited.score : 0,
-        weapon: credited ? weapon : null, // uncredited deaths read as "the arena"
+        // Killer-less callers default weapon to null ("the arena"), except mode
+        // kills that label themselves (the Timebomb's BOMB chip).
+        weapon,
       }),
     );
   }
@@ -1019,6 +1131,7 @@ export class GameRoom {
         lastInputSeq: p.lastInputSeq,
         status: statusBits(p, now),
         team: p.team,
+        style: Math.round(p.style),
       });
     }
 
@@ -1079,6 +1192,7 @@ export class GameRoom {
       player.ammo = 0;
       player.score = 0;
       player.kills = 0;
+      player.bonusScore = 0;
       player.deaths = 0;
       player.dead = false;
       player.respawnAt = 0;
@@ -1086,6 +1200,11 @@ export class GameRoom {
       player.boostExpiry = 0;
       player.disabledUntil = 0;
       player.ramCooldown.clear();
+      player.streak = 0;
+      player.lastKilledBy = null;
+      player.style = 0;
+      player.airborneSince = 0;
+      player.ultPressed = false;
       // Rebalance teams for the new match (mode-driven; TEAM_NONE for FFA).
       player.team = 0;
       player.team = this.mode.assignTeam(this.ctx, player);
@@ -1106,6 +1225,8 @@ function statusBits(p: ServerPlayer, now: number): number {
   if (now < p.shieldExpiry && p.shieldHits > 0) s |= STATUS_SHIELDED;
   if (now < p.boostExpiry) s |= STATUS_BOOSTING;
   if (now < p.disabledUntil) s |= STATUS_STUNNED;
+  s |= (heatTier(p.streak) & 0b11) << STATUS_HEAT_SHIFT;
+  if (p.style >= STYLE.max) s |= STATUS_NOVA_READY;
   return s;
 }
 

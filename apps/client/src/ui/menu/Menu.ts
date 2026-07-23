@@ -1,6 +1,7 @@
 import { MAPS, MAP_IDS, type PlayerProfile } from '@nitro-clash/shared';
 import { api, ApiHttpError } from '../../net/ApiClient';
 import { createParty, fetchParty, partyWsUrl } from '../../net/PartyClient';
+import { resolveWsUrl } from '../../net/endpoints';
 import { BTN_CSS, GHOST_BTN_CSS, RARITY_COLORS, button, clear, el } from './dom';
 import { renderMapPreview } from './MapPreview';
 
@@ -483,7 +484,7 @@ export class MainMenu {
         const st = await api.matchmakingStatus();
         if (st.state === 'matched') {
           this.stopQueuePoll();
-          this.enterMatch(st.serverUrl);
+          this.enterMatch(resolveWsUrl(st.serverUrl));
         } else if (st.state === 'queued') {
           info.textContent = `${st.playersInQueue} in queue · ~${st.etaSeconds}s`;
         } else {

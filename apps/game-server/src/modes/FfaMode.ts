@@ -21,7 +21,8 @@ export class FfaMode implements GameMode {
   onKill(_ctx: ModeContext, killer: ServerPlayer | null, _victim: ServerPlayer): void {
     if (killer) {
       killer.kills += 1;
-      killer.score = killer.kills;
+      // Fold in loop bonuses (heat bounty / revenge) so they survive later kills.
+      killer.score = killer.kills + killer.bonusScore;
     }
   }
 

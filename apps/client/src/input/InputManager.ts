@@ -52,6 +52,7 @@ export class InputManager {
     let steering = 0;
     let brake = false;
     let fire = false;
+    let ult = false;
 
     // Keyboard
     if (this.keys.has('KeyW') || this.keys.has('ArrowUp')) throttle = 1;
@@ -60,6 +61,7 @@ export class InputManager {
     if (this.keys.has('KeyD') || this.keys.has('ArrowRight')) steering = 1;
     if (this.keys.has('ShiftLeft') || this.keys.has('ShiftRight')) brake = true;
     if (this.keys.has('KeyF') || this.keys.has('Space')) fire = true;
+    if (this.keys.has('KeyQ')) ult = true; // Nitro Nova (when the meter is full)
 
     // Gamepad overrides keyboard when present
     const pad = this.getGamepad();
@@ -73,6 +75,7 @@ export class InputManager {
       else if (buttons[0]?.pressed) throttle = 1; // A as fallback accelerate
       if (lt > 0.5 || buttons[1]?.pressed) brake = true; // LT or B brakes
       if (buttons[5]?.pressed || buttons[2]?.pressed) fire = true; // RB / X fires
+      if (buttons[3]?.pressed) ult = true; // Y unleashes the ultimate
     }
 
     return {
@@ -82,6 +85,7 @@ export class InputManager {
       steering: clamp(steering, -1, 1),
       brake,
       fire,
+      ult,
       aimAngle: this.computeAimAngle(),
     };
   }

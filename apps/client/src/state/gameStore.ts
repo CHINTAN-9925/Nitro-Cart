@@ -32,6 +32,9 @@ export interface GameUIState {
   weapon: WeaponType | null;
   ammo: number;
   score: number;
+  /** Style meter 0–100 + whether the Nitro Nova ultimate is armed. */
+  style: number;
+  novaReady: boolean;
   kills: KillFeedEntry[];
   matchTime: number; // seconds remaining (drives the HUD timer)
 
@@ -48,6 +51,7 @@ export interface GameUIState {
   setHealth: (h: number) => void;
   setWeapon: (w: WeaponType | null, ammo: number) => void;
   setScore: (s: number) => void;
+  setStyle: (style: number, novaReady: boolean) => void;
   setMatchTime: (t: number) => void;
   addKill: (killer: string, victim: string, weapon: WeaponType | null, own: boolean) => void;
   setMatchPhase: (p: MatchPhase) => void;
@@ -68,6 +72,8 @@ export const gameStore = createStore<GameUIState>((set) => ({
   weapon: null,
   ammo: 0,
   score: 0,
+  style: 0,
+  novaReady: false,
   kills: [],
   matchTime: MATCH_DURATION_S,
 
@@ -82,6 +88,7 @@ export const gameStore = createStore<GameUIState>((set) => ({
   setHealth: (health) => set({ health }),
   setWeapon: (weapon, ammo) => set({ weapon, ammo }),
   setScore: (score) => set({ score }),
+  setStyle: (style, novaReady) => set({ style, novaReady }),
   setMatchTime: (matchTime) => set({ matchTime }),
   addKill: (killer, victim, weapon, own) =>
     set((state) => ({

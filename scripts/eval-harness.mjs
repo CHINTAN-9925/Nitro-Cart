@@ -63,8 +63,10 @@ for (let i = 0; i < 40; i++) {
 await page.waitForFunction(() => window.__NITRO__?.ready === true, { timeout: 15000 });
 await sleep(600);
 
-// PH-2 boot errors
-pass('PH-2', consoleErrors.length === 0 && pageErrors.length === 0, `console=${consoleErrors.length} page=${pageErrors.length}${consoleErrors[0] ? ' | ' + consoleErrors[0].slice(0, 100) : ''}${pageErrors[0] ? ' | ' + pageErrors[0].slice(0, 100) : ''}`);
+// PH-2 boot errors. The browser's own WebSocket-refused line is the documented
+// offline fallback (this harness runs without a game-server), not a boot error.
+const bootErrors = consoleErrors.filter((e) => !/WebSocket connection .* failed/.test(e));
+pass('PH-2', bootErrors.length === 0 && pageErrors.length === 0, `console=${bootErrors.length} page=${pageErrors.length}${bootErrors[0] ? ' | ' + bootErrors[0].slice(0, 100) : ''}${pageErrors[0] ? ' | ' + pageErrors[0].slice(0, 100) : ''}`);
 
 // RENDER webgl
 const glOk = await page.evaluate(() => { const c = document.getElementById('game-canvas'); return !!(c && (c.getContext('webgl2') || c.getContext('webgl'))); });
@@ -122,7 +124,9 @@ for (const dir of [['ArrowUp'], ['ArrowUp', 'ArrowRight'], ['ArrowUp'], ['ArrowU
   const smp = await hold(page, dir, 1500, 150);
   for (const s of smp) maxAbs = Math.max(maxAbs, Math.abs(s.kart.x), Math.abs(s.kart.z));
 }
-pass('1.4-e', maxAbs < 24.8, `max |coord| reached=${maxAbs.toFixed(2)} (walls at 25) — contained`);
+// Walls sit at half the arena size — scrapyard grew 50→80 in the 2026-07-12
+// enlargement pass, so containment is |coord| < 40 (small margin for the wall).
+pass('1.4-e', maxAbs < 39.8, `max |coord| reached=${maxAbs.toFixed(2)} (walls at 40) — contained`);
 
 // HUD live speed + timer
 await reset(page, 0, -18, PI);

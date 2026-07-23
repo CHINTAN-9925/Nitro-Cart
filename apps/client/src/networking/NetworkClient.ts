@@ -4,6 +4,7 @@ import {
   decodeHitConfirm,
   decodeMatchEnd,
   decodeMatchState,
+  decodeNova,
   decodeObjective,
   decodePickupCollected,
   decodePlayerJoined,
@@ -18,6 +19,7 @@ import {
   type JoinInfo,
   type MatchEndMsg,
   type MatchStateMsg,
+  type NovaMsg,
   type ObjectiveState,
   type PickupCollectedMsg,
   type PlayerInput,
@@ -46,6 +48,7 @@ export class NetworkClient {
   onMatchState: (m: MatchStateMsg) => void = () => {};
   onMatchEnd: (m: MatchEndMsg) => void = () => {};
   onObjective: (m: ObjectiveState) => void = () => {};
+  onNova: (m: NovaMsg) => void = () => {};
 
   connect(url: string): Promise<void> {
     return new Promise((resolve, reject) => {
@@ -113,6 +116,9 @@ export class NetworkClient {
         break;
       case MsgTag.Objective:
         this.onObjective(decodeObjective(buf));
+        break;
+      case MsgTag.Nova:
+        this.onNova(decodeNova(buf));
         break;
     }
   }

@@ -6,8 +6,9 @@ import {
   yawToQuat,
   type Vec3,
 } from '@nitro-clash/shared';
+import { heatFromStatus } from '@nitro-clash/shared';
 import { createKartMesh, spinWheels, type KartMesh } from './kartMesh';
-import { makeShieldSphere } from '../effects/statusFx';
+import { makeHeatFlames, makeShieldSphere, setHeatFlames } from '../effects/statusFx';
 
 /**
  * Another player's kart. Purely visual — it has NO Rapier body. Its transform is
@@ -18,6 +19,7 @@ export class RemoteKart {
   readonly mesh: THREE.Group;
   private readonly kartMesh: KartMesh;
   private readonly shield: THREE.Mesh;
+  private readonly heatFlames: THREE.Group;
   private lastPos: Vec3 | null = null;
   private lastStateAt = 0;
 
@@ -26,7 +28,8 @@ export class RemoteKart {
     this.mesh = this.kartMesh.group;
     this.shield = makeShieldSphere();
     this.shield.visible = false;
-    this.mesh.add(this.shield);
+    this.heatFlames = makeHeatFlames();
+    this.mesh.add(this.shield, this.heatFlames);
     scene.add(this.mesh);
   }
 
@@ -53,10 +56,11 @@ export class RemoteKart {
     this.lastStateAt = now;
   }
 
-  /** Reflect authoritative combat status (shield shell, boost glow, death). */
+  /** Reflect authoritative combat status (shield shell, boost glow, heat fire, death). */
   setStatus(status: number): void {
     this.shield.visible = (status & STATUS_SHIELDED) !== 0;
     this.mesh.visible = (status & STATUS_DEAD) === 0;
+    setHeatFlames(this.heatFlames, heatFromStatus(status));
     const boosting = (status & STATUS_BOOSTING) !== 0;
     this.mesh.traverse((o) => {
       // Skip the shield shell and decorative always-on glow (headlights, exhausts).

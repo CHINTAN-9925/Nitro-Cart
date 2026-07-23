@@ -34,6 +34,9 @@ export interface ServerPlayer {
   /** Displayed score: kills (FFA/TDM/BR) or objective points (KotH). */
   score: number;
   kills: number;
+  /** Loop bonuses (heat bounty, revenge). Kill-scored modes fold this into
+   *  score (= kills + bonusScore) so bonuses survive later kills. */
+  bonusScore: number;
   deaths: number;
   /** Team id (Phase 5): 0=none/FFA, 1=red, 2=blue. Set by the active GameMode. */
   team: Team;
@@ -56,6 +59,18 @@ export interface ServerPlayer {
 
   /** Per-victim ram-damage cooldown (attacker netId view). */
   ramCooldown: Map<number, number>;
+
+  // ---- In-match loops (heat / nemesis / style) ----
+  /** Kills since last death — drives the heat tier in the status byte. */
+  streak: number;
+  /** netId of whoever last killed this player (revenge target), or null. */
+  lastKilledBy: number | null;
+  /** Style meter 0–100; full = Nitro Nova armed. */
+  style: number;
+  /** ms epoch this kart left the ground (0 = grounded) — airtime style. */
+  airborneSince: number;
+  /** Edge tracking for the ultimate button (fires once per press). */
+  ultPressed: boolean;
 
   // ---- Netcode diagnostics (logged by the [stats] line; no gameplay effect) ----
   /** Ticks where the input queue was empty and lastInput was re-applied. */

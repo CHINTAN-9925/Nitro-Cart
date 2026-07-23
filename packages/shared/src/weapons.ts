@@ -22,6 +22,12 @@ export const WEAPON_STATS: Record<WeaponType, WeaponStat> = {
   // Singularity: damage is PER GRAVITY PULSE (see COMBAT.vortex*), radius is the
   // vortex pull radius, lifetime is the orb's flight time before it collapses.
   [WeaponType.SINGULARITY]: { damage: 6, speed: 14, radius: 6.5, cooldown: 0, ammo: 1, lifetime: 1800 },
+  // Nova: the style-meter ultimate. Real tuning lives in loops.ts NOVA; this
+  // entry exists so the WeaponType record stays total (kill-feed attribution).
+  [WeaponType.NOVA]: { damage: 45, speed: 0, radius: 10, cooldown: 0, ammo: 0, lifetime: 0 },
+  // Timebomb: real tuning lives in modes.ts BOMB; this entry exists so the
+  // WeaponType record stays total (kill-feed attribution).
+  [WeaponType.BOMB]: { damage: 60, speed: 0, radius: 6, cooldown: 0, ammo: 0, lifetime: 0 },
 };
 
 /**

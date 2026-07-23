@@ -14,7 +14,8 @@ import type {
   ShopResponse,
 } from '@nitro-clash/shared';
 
-const API_URL = (import.meta.env.VITE_API_URL as string | undefined) ?? 'http://localhost:3000';
+import { API_URL } from './endpoints';
+
 const ACCESS_KEY = 'nitro_access';
 const REFRESH_KEY = 'nitro_refresh';
 const PID_KEY = 'nitro_pid';

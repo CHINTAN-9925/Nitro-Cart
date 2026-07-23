@@ -103,12 +103,12 @@ async function main(): Promise<void> {
     const [sa] = [add(), add()];
     reachPlaying(room);
     const A = playerOf(room, 0), B = playerOf(room, 1);
-    place(A, -20, -8, 0);
-    place(B, -20, -22, 0); // 14u dead ahead (-z lane, open space)
+    place(A, 18, -8, 0);
+    place(B, 18, -22, 0); // 14u dead ahead, in scrapyard's guaranteed-clear x=18 lane
     give(A, WeaponType.MISSILE);
     settle(room);
     fire(room, sa);
-    place(B, -15, -20, 0); // B dodges 5u sideways right after launch —
+    place(B, 13, -20, 0); // B dodges 5u sideways right after launch —
     // a straight missile sails past (kart is ~1.2u wide); homing must convert
     // its remaining ~0.5s of flight into lateral pursuit to connect.
     advance(room, 2000);

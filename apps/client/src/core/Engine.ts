@@ -1,20 +1,26 @@
 import * as THREE from 'three';
 import RAPIER from '@dimforge/rapier3d-compat';
 import {
+  BOMB,
   COMBAT,
+  HEAT,
   SIM_DT,
   MATCH_DURATION_S,
   MatchPhase,
   STATUS_BOOSTING,
   STATUS_DEAD,
+  STATUS_NOVA_READY,
   STATUS_STUNNED,
   KART_PHYSICS,
   MAP_IDS,
   WeaponType,
   getMap,
+  heatFromStatus,
+  heatTier,
   selectTarget,
   yawFromRotation,
   type JoinInfo,
+  type ObjectiveState,
   type KartMod,
   type TargetCandidate,
   type WireSnapshot,
@@ -36,9 +42,11 @@ import { ProjectileField } from '../ecs/ProjectileField';
 import { CombatFX } from '../effects/CombatFX';
 import { LockReticle } from '../effects/LockReticle';
 import { makeStunOverlay } from '../effects/statusFx';
+import { NemesisMarker } from '../effects/NemesisMarker';
+import { BombMarker } from '../effects/BombMarker';
 import { showPickupToast } from '../ui/PickupToast';
-
-const WS_URL = import.meta.env.VITE_WS_URL ?? 'ws://localhost:3001';
+import { showCallout } from '../ui/Callout';
+import { WS_URL } from '../net/endpoints';
 
 /** Identity + server the Engine connects to — supplied by matchmaking. */
 export interface EngineOptions {
@@ -93,6 +101,17 @@ export class Engine {
   private matchPhase: MatchPhase = MatchPhase.WAITING;
   private localStatus = 0;
   private localDead = false;
+
+  // In-match loops (heat / nemesis / nova) — client-side celebration state.
+  private myStreak = 0;
+  private nemesisNetId: number | null = null;
+  private nemesisMarker!: NemesisMarker;
+  private novaWasReady = false;
+
+  // Timebomb mode: who's "it" + fuse left (from the objective frame).
+  private bombCarrierNetId: number | null = null;
+  private bombFuseMs = 0;
+  private bombMarker!: BombMarker;
 
   private accumulator = 0;
   private matchTime = MATCH_DURATION_S;
@@ -171,6 +190,8 @@ export class Engine {
     this.projectiles = new ProjectileField(this.scene);
     this.fx = new CombatFX(this.scene);
     this.lockReticle = new LockReticle(this.scene);
+    this.nemesisMarker = new NemesisMarker(this.scene);
+    this.bombMarker = new BombMarker(this.scene);
     // Missile / singularity exhaust trail → combat FX puffs.
     this.projectiles.onTrail = (pos, color) => this.fx.spawnPuff(pos, color);
 
@@ -255,6 +276,10 @@ export class Engine {
     this.network.onPlayerLeft = (netId) => {
       this.remotes.get(netId)?.dispose();
       this.remotes.delete(netId);
+      if (netId === this.nemesisNetId) {
+        this.nemesisNetId = null;
+        this.nemesisMarker.hide();
+      }
     };
 
     this.network.onSnapshot = (snap) => {
@@ -287,10 +312,48 @@ export class Engine {
       const victim = playerName(m.victimNetId);
       const own = m.killerNetId === this.localNetId;
       gameStore.getState().addKill(killer, victim, m.weapon, own);
+
+      if (own) {
+        // Victim's heat tier BEFORE they died (from the latest snapshot):
+        // putting out a fire pays a bounty — celebrate it.
+        const victimStatus =
+          this.buffer.latest()?.players.find((p) => p.netId === m.victimNetId)?.status ?? 0;
+        const bountyTier = heatFromStatus(victimStatus);
+
+        const before = heatTier(this.myStreak);
+        this.myStreak += 1;
+        const after = heatTier(this.myStreak);
+        if (after > before) {
+          const names = ['ON FIRE', 'RAMPAGE', 'UNSTOPPABLE'];
+          const colors = ['#ff9a3c', '#ff5522', '#7df9ff'];
+          showCallout(names[after - 1], colors[after - 1]);
+        }
+        if (bountyTier > 0) showCallout(`BOUNTY CLAIMED +${bountyTier * HEAT.bountyPerTier}`, '#ffd24a');
+        if (m.victimNetId === this.nemesisNetId) {
+          showCallout('REVENGE!', '#ff3344');
+          this.nemesisNetId = null;
+          this.nemesisMarker.hide();
+        }
+      }
+
       if (m.victimNetId === this.localNetId) {
+        this.myStreak = 0;
+        // Whoever got you is now your nemesis — hunt them down.
+        if (m.killerNetId !== null && m.killerNetId !== this.localNetId) {
+          this.nemesisNetId = m.killerNetId;
+        }
         this.localDead = true;
         gameStore.getState().setDeath(true, m.killerNetId !== null ? killer : '');
       }
+    };
+
+    // A Nitro Nova detonated somewhere — everyone sees the shockwave.
+    this.network.onNova = (m) => {
+      this.fx.spawnNovaRing(m.position);
+      const kp = this.kart.body.translation();
+      const dist = Math.hypot(m.position.x - kp.x, m.position.z - kp.z);
+      this.cameraCtl.addShake(Math.max(0.08, 0.45 - dist * 0.015));
+      if (m.netId === this.localNetId) showCallout('NITRO NOVA!', '#7df9ff');
     };
 
     this.network.onRespawn = (m) => {
@@ -322,8 +385,21 @@ export class Engine {
 
     this.network.onMatchEnd = (m) => gameStore.getState().setResults(m.results);
 
-    // Phase 5: mode objective state (team scores, flags, hill, safe-zone).
-    this.network.onObjective = (o) => gameStore.getState().setObjective(o);
+    // Phase 5: mode objective state (team scores, flags, hill, safe-zone, bomb).
+    this.network.onObjective = (o) => {
+      gameStore.getState().setObjective(o);
+      if (o.mode === 'bomb') this.onBombObjective(o);
+    };
+  }
+
+  /** Timebomb: track the carrier and shout the hand-offs that involve YOU. */
+  private onBombObjective(o: ObjectiveState): void {
+    const carrier = o.bomb && o.bomb.carrierNetId !== 255 ? o.bomb.carrierNetId : null;
+    this.bombFuseMs = o.bomb?.fuseRemainingMs ?? 0;
+    if (carrier === this.bombCarrierNetId) return;
+    if (carrier === this.localNetId) showCallout("YOU'RE IT — PASS IT!", '#ff5522');
+    else if (this.bombCarrierNetId === this.localNetId && carrier !== null) showCallout('BOMB PASSED', '#7dff9a');
+    this.bombCarrierNetId = carrier;
   }
 
   /** Persistent banner so the player understands why there's no combat/pickups
@@ -440,6 +516,8 @@ export class Engine {
     // --- Combat visuals ---
     this.updateLockReticle();
     this.lockReticle.update(delta);
+    this.updateNemesisMarker(delta);
+    this.updateBombMarker(delta);
     this.pickups.update(delta);
     this.projectiles.update(delta);
     this.fx.update(delta);
@@ -462,10 +540,14 @@ export class Engine {
     }
   }
 
-  /** Local movement modifier predicted from the latest known status byte. */
+  /** Local movement modifier predicted from the latest known status byte —
+   *  boost AND heat mirror the server's modFor exactly, so both stay
+   *  reconcilable. */
   private localMod(): KartMod {
+    const boost = this.localStatus & STATUS_BOOSTING ? KART_PHYSICS.boostMultiplier : 1;
+    const heat = 1 + heatFromStatus(this.localStatus) * HEAT.speedBonusPerTier;
     return {
-      speedMultiplier: this.localStatus & STATUS_BOOSTING ? KART_PHYSICS.boostMultiplier : 1,
+      speedMultiplier: boost * heat,
       disabled: (this.localStatus & STATUS_STUNNED) !== 0,
     };
   }
@@ -542,6 +624,11 @@ export class Engine {
         st.setHealth(p.health);
         st.setWeapon(p.weapon, p.ammo);
         st.setScore(p.score);
+        // Style meter + ultimate arming (celebrate the moment it fills).
+        const novaReady = (this.localStatus & STATUS_NOVA_READY) !== 0;
+        st.setStyle(p.style ?? 0, novaReady);
+        if (novaReady && !this.novaWasReady) showCallout('NOVA READY — PRESS Q', '#7df9ff');
+        this.novaWasReady = novaReady;
       }
     }
     gameStore.getState().setScoreboard(rows);
@@ -592,6 +679,29 @@ export class Engine {
     const mesh = pick ? this.remotes.get(pick.netId)?.mesh : null;
     if (mesh) this.lockReticle.showAt(mesh.position);
     else this.lockReticle.hide();
+  }
+
+  /** Float the skull marker over the current nemesis (hidden while they're dead). */
+  private updateNemesisMarker(delta: number): void {
+    this.nemesisMarker.update(delta);
+    const rk = this.nemesisNetId !== null ? this.remotes.get(this.nemesisNetId) : undefined;
+    if (rk && rk.mesh.visible) this.nemesisMarker.showAt(rk.mesh.position);
+    else this.nemesisMarker.hide();
+  }
+
+  /** Park the bomb over the current carrier — you included (that's the pressure). */
+  private updateBombMarker(delta: number): void {
+    this.bombMarker.update(delta);
+    if (this.bombCarrierNetId === null) {
+      this.bombMarker.hide();
+      return;
+    }
+    const mesh =
+      this.bombCarrierNetId === this.localNetId
+        ? this.kart.mesh
+        : this.remotes.get(this.bombCarrierNetId)?.mesh;
+    if (mesh && mesh.visible) this.bombMarker.showAt(mesh.position, this.bombFuseMs, BOMB.fuseMs);
+    else this.bombMarker.hide();
   }
 
   /**

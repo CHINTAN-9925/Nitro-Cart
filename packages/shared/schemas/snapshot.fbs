@@ -29,12 +29,15 @@ table PlayerState {
   health: ubyte;
   weapon: ubyte;       // 255 = none; else index into protocol.ts WEAPON_ORDER
                        // (0 missile, 1 machine_gun, 2 mine, 3 shield, 4 boost,
-                       //  5 emp, 6 laser, 7 singularity — append-only)
+                       //  5 emp, 6 laser, 7 singularity, 8 nova, 9 bomb — append-only)
   ammo: ubyte;
   score: ushort;
   deaths: ushort;
   last_input_seq: uint;
-  status: ubyte;       // Phase 3: STATUS_* bits (shielded/boosting/stunned/dead)
+  status: ubyte;       // STATUS_* bits: 0 shielded, 1 boosting, 2 stunned,
+                       // 3 dead, 4-5 heat tier (0-3), 6 nova-ready
+  team: ubyte;         // Phase 5: 0 none/FFA, 1 red, 2 blue
+  style: ubyte;        // Loops: style meter 0-100 (ultimate charge)
 }
 
 // Phase 3: server-owned projectiles in flight (missiles). Rendered from
@@ -123,6 +126,13 @@ table PlayerInputMsg {
   aim_angle: float;
   brake: bool;
   fire: bool;
+  ult: bool;           // Loops: unleash the style-meter ultimate (flag bit 2)
+}
+
+// Loops: a Nitro Nova ultimate detonated — one-off FX moment (8 B on the wire).
+table Nova {
+  net_id: ubyte;
+  position: Vec3;      // quantized int16 fixed-point at runtime
 }
 
 table PlayerJoined {

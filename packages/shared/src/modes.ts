@@ -3,7 +3,7 @@
 // state; these pure helpers let both runtimes agree on numbers and let the eval
 // harness unit-test the rules without a physics world.
 
-export type GameModeId = 'ffa' | 'tdm' | 'ctf' | 'koth' | 'br';
+export type GameModeId = 'ffa' | 'tdm' | 'ctf' | 'koth' | 'br' | 'bomb';
 
 /** Team id on the wire. 0 = no team (FFA / free agents). */
 export type Team = 0 | 1 | 2;
@@ -31,6 +31,7 @@ export const MODE_CONFIG: Record<GameModeId, ModeConfig> = {
   ctf: { id: 'ctf', name: 'Capture the Flag', durationS: 300, maxPlayers: 12, respawns: true, teams: true, scoreToWin: 3 },
   koth: { id: 'koth', name: 'King of the Hill', durationS: 240, maxPlayers: 12, respawns: true, teams: false, scoreToWin: 150 },
   br: { id: 'br', name: 'Battle Royale', durationS: 300, maxPlayers: 12, respawns: false, teams: false, scoreToWin: 0 },
+  bomb: { id: 'bomb', name: 'Timebomb', durationS: 240, maxPlayers: 12, respawns: true, teams: false, scoreToWin: 0 },
 };
 
 export function isGameModeId(s: string): s is GameModeId {
@@ -67,6 +68,24 @@ export const CTF = {
 export function ctfCanCapture(ownFlagAtHome: boolean): boolean {
   return ownFlagAtHome;
 }
+
+// ---- Timebomb (detonation tag) ----
+
+export const BOMB = {
+  /** The fuse: seconds of life the carrier has to pass the bomb (it never resets on a pass). */
+  fuseMs: 20_000,
+  /** Ram distance that transfers the bomb (units, centre-to-centre). */
+  passRadius: 1.8,
+  /** After a pass the PREVIOUS carrier can't be tagged back for this long. */
+  immunityMs: 1_500,
+  /** Delay before the bomb re-arms on a random survivor after a detonation. */
+  rearmDelayMs: 3_000,
+  /** Blast splash on everyone else near the detonation (linear falloff to the rim). */
+  blastRadius: 6,
+  blastDamage: 60,
+  /** Score for every live non-carrier when the bomb goes off. */
+  survivorPoints: 1,
+};
 
 // ---- King of the Hill ----
 

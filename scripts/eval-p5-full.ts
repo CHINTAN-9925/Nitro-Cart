@@ -404,7 +404,7 @@ function sectionC_modes(): void {
       redP.team = 1;
       blueP.team = 2;
       reachPlaying(room);
-      const halfZ = 50 / 2 - 6; // scrapyard size 50
+      const halfZ = room.ctx.map.size[1] / 2 - 6; // mirrors CtfMode's flag-base placement
       // Red grabs the blue flag (blue base at +halfZ).
       place(redP, 0, halfZ);
       place(blueP, 20, 0);
@@ -456,8 +456,9 @@ function sectionC_modes(): void {
       place(b, 2, 0);
       place(c, -2, 0);
       const startHp = b.health;
-      // DoT: move c far outside the safe radius.
-      place(c, 24, 24);
+      // DoT: move c far outside the safe radius (diagonal at 0.8r each axis ≈ 1.13r out).
+      const r0 = brSafeRadius(0, room.ctx.map.size);
+      place(c, r0 * 0.8, r0 * 0.8);
       advance(room, 1000);
       check('EV-5.1e BR damage-over-time outside safe zone', c.health < startHp, `hp=${c.health.toFixed(0)}`);
       // One life: a killed player never respawns.
@@ -512,7 +513,8 @@ function sectionD_hazards(): void {
       const a = addPlayer(room);
       addPlayer(room);
       reachPlaying(room);
-      place(a, -8, 8); // a kill hazard box
+      const kill = (room as any).map.hazards.find((h: any) => h.kind === 'kill');
+      place(a, kill.position[0], kill.position[2]);
       tick(room);
       check('EV-5.5b KILL hazard eliminates on contact', a.dead);
     }

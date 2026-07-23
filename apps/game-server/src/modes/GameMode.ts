@@ -5,6 +5,7 @@ import type {
   ModeConfig,
   ObjectiveState,
   Team,
+  WeaponType,
 } from '@nitro-clash/shared';
 import type { ServerPlayer } from '../ServerPlayer';
 
@@ -23,8 +24,9 @@ export interface ModeContext {
   matchElapsedMs(now: number): number;
   /** Apply splash-style damage (no knockback) from a hazard/zone; attacker-less. */
   damage(victim: ServerPlayer, amount: number, now: number): void;
-  /** Instantly eliminate a player (hazard/void/zone kill), no killer credited. */
-  eliminate(victim: ServerPlayer, now: number): void;
+  /** Instantly eliminate a player (hazard/void/zone kill), no killer credited.
+   *  `weapon` labels the kill-feed chip (e.g. the Timebomb's blast). */
+  eliminate(victim: ServerPlayer, now: number, weapon?: WeaponType): void;
 }
 
 /**
